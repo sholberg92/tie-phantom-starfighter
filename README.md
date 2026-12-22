@@ -18,8 +18,8 @@ Download the standalone compiled **`TIE_Phantom.exe`** (Windows x64, single-file
 
 | Input | Action |
 | :--- | :--- |
-| **Mouse** *(or Arrow Keys)* | Pitch / Yaw virtual-joystick steering |
-| **`W` / `S`** / **`X`** | Throttle Up / Down / Full Stop |
+| **Mouse** *(or Arrow Keys)* | Star Wars: Squadrons-style Pitch / Yaw (Captured Mouse, `ESC` to free) |
+| **`W` / `S`** / **`X`** | Throttle Up / Slow Down (no reverse) / Snap to 50% Turn Sweet Spot |
 | **`A` / `D`** / **`Q` / `E`** | Roll Left / Right / Lateral Micro-Thrusters |
 | **`Shift`** / **`R`** | Twin-Ion Afterburner Boost / 360° Barrel Roll |
 | **`Left Click` / `Space`** | Fire Green Teardrop Laser Cannons |

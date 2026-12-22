@@ -15,20 +15,20 @@ const CHASE_BOOST_FOV: float = 82.0
 const CAMERA_NEAR: float = 0.05
 const CAMERA_FAR: float = 9000.0
 
-const COCKPIT_BOOST_PULLBACK: float = 0.045
-const COCKPIT_MAX_LATERAL_SHIFT: float = 0.032
-const COCKPIT_MAX_VERTICAL_SHIFT: float = 0.022
-const COCKPIT_LOOK_YAW_MAX: float = 0.055
-const COCKPIT_LOOK_PITCH_MAX: float = 0.035
-const COCKPIT_LOOK_ROLL_MAX: float = 0.042
+const COCKPIT_BOOST_PULLBACK: float = 0.032
+const COCKPIT_MAX_LATERAL_SHIFT: float = 0.016
+const COCKPIT_MAX_VERTICAL_SHIFT: float = 0.012
+const COCKPIT_LOOK_YAW_MAX: float = 0.018
+const COCKPIT_LOOK_PITCH_MAX: float = 0.012
+const COCKPIT_LOOK_ROLL_MAX: float = 0.020
 
-const CHASE_BASE_OFFSET: Vector3 = Vector3(0.0, 3.6, 15.5)
-const CHASE_BOOST_Z: float = 18.5
-const CHASE_LOOK_AHEAD_DIST: float = 28.0
-const CHASE_POS_STIFFNESS: float = 10.5
-const CHASE_POS_STIFFNESS_BOOST: float = 14.5
-const CHASE_ROT_STIFFNESS: float = 8.5
-const CHASE_UP_STIFFNESS: float = 4.5
+const CHASE_BASE_OFFSET: Vector3 = Vector3(0.0, 3.3, 14.8)
+const CHASE_BOOST_Z: float = 17.6
+const CHASE_LOOK_AHEAD_DIST: float = 65.0
+const CHASE_POS_STIFFNESS: float = 18.0
+const CHASE_POS_STIFFNESS_BOOST: float = 22.0
+const CHASE_ROT_STIFFNESS: float = 16.0
+const CHASE_UP_STIFFNESS: float = 8.5
 
 const ORBIT_DEFAULT_DISTANCE: float = 16.5
 const ORBIT_MIN_DISTANCE: float = 8.0
@@ -292,11 +292,11 @@ func _update_chase_camera(
 	var ship_right: Vector3 = ship_basis.x
 	var ship_up: Vector3 = ship_basis.y
 
-	# Dynamic boost pullback + subtle turn framing offset
+	# Dynamic boost pullback + subtle tight framing offset (keeps 3rd-person aim razor steady)
 	var desired_z: float = CHASE_BOOST_Z if is_boosting else CHASE_BASE_OFFSET.z
 	var framing_offset := Vector3(
-		-yaw_in * 1.35 - roll_in * 0.45,
-		CHASE_BASE_OFFSET.y - pitch_in * 0.75,
+		-yaw_in * 0.65 - roll_in * 0.22,
+		CHASE_BASE_OFFSET.y - pitch_in * 0.35,
 		desired_z
 	)
 	var desired_pos: Vector3 = ship_xform.origin + ship_basis * framing_offset
@@ -312,8 +312,8 @@ func _update_chase_camera(
 	else:
 		_chase_up = ship_up
 
-	# Look ahead of the ship with slight banking into turns
-	var look_target: Vector3 = ship_xform.origin + (ship_forward * CHASE_LOOK_AHEAD_DIST) + (ship_up * 1.1) + (ship_right * (yaw_in * 3.8)) + (ship_up * (pitch_in * 2.2))
+	# Look down the ship's boresight far ahead so crosshair stays locked to where lasers hit
+	var look_target: Vector3 = ship_xform.origin + (ship_forward * CHASE_LOOK_AHEAD_DIST) + (ship_up * 0.9) + (ship_right * (yaw_in * 1.4)) + (ship_up * (pitch_in * 0.9))
 	var target_basis: Basis = _safe_looking_at(look_target - _chase_world_pos, _chase_up, ship_basis)
 	var target_quat: Quaternion = target_basis.get_rotation_quaternion()
 

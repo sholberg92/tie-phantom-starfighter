@@ -120,7 +120,7 @@ func update_visuals(
 
 	if _fire_flash_light != null:
 		var flash_visibility := lerpf(1.0, 0.35, clamped_cloak)
-		_fire_flash_light.light_energy = clamped_flash * 1.15 * flash_visibility
+		_fire_flash_light.light_energy = clamped_flash * 0.75 * flash_visibility
 		_fire_flash_light.visible = _fire_flash_light.light_energy > 0.01
 
 
@@ -216,12 +216,12 @@ func _build_tuned_opaque_material(
 	mat.cull_mode = BaseMaterial3D.CULL_BACK
 
 	if is_engine_glow:
-		mat.albedo_color = Color(0.95, 0.16, 0.04, 1.0)
+		mat.albedo_color = Color(0.95, 0.18, 0.05, 1.0)
 		mat.metallic = 0.0
 		mat.roughness = 0.35
 		mat.emission_enabled = true
-		mat.emission = Color(1.0, 0.28, 0.06, 1.0)
-		mat.emission_energy_multiplier = 2.8
+		mat.emission = Color(1.0, 0.26, 0.06, 1.0)
+		mat.emission_energy_multiplier = 1.85
 		return mat
 
 	if is_interior:

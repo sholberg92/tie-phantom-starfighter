@@ -49,17 +49,24 @@ func _setup_world_environment_and_lights() -> void:
 	var env: Environment = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.05
+	env.tonemap_exposure = 0.96
 	env.glow_enabled = true
-	env.glow_intensity = 0.85
-	env.glow_strength = 1.15
-	env.glow_bloom = 0.25
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	env.glow_hdr_threshold = 1.0
-	env.glow_hdr_scale = 2.0
+	env.glow_intensity = 0.22
+	env.glow_strength = 0.65
+	env.glow_bloom = 0.02
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.glow_hdr_threshold = 1.85
+	env.glow_hdr_scale = 1.5
+	env.set_glow_level(0, 0.85)
+	env.set_glow_level(1, 0.60)
+	env.set_glow_level(2, 0.28)
+	env.set_glow_level(3, 0.08)
+	env.set_glow_level(4, 0.0)
+	env.set_glow_level(5, 0.0)
+	env.set_glow_level(6, 0.0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.11, 0.15, 0.24)
-	env.ambient_light_energy = 0.45
+	env.ambient_light_color = Color(0.10, 0.14, 0.22)
+	env.ambient_light_energy = 0.38
 
 	var sky_shader: Shader = Shader.new()
 	sky_shader.code = """
@@ -158,13 +165,13 @@ void sky() {
 	col += star_layer(dir, 260.0, 0.935, 72.0, 1.25);
 	col += star_layer(dir, 460.0, 0.910, 86.0, 0.65);
 
-	// Blazing distant rim sun
+	// Crisp distant rim sun (no screen-washing glare)
 	vec3 s_dir = normalize(sun_dir);
 	float s_dot = max(dot(dir, s_dir), 0.0);
-	float sun_disc = smoothstep(0.99935, 0.99985, s_dot);
-	float sun_halo = pow(s_dot, 36.0) * 0.32 + pow(s_dot, 220.0) * 1.25;
-	col += vec3(1.0, 0.84, 0.58) * sun_halo;
-	col += vec3(5.5, 5.0, 4.1) * sun_disc;
+	float sun_disc = smoothstep(0.99945, 0.99988, s_dot);
+	float sun_halo = pow(s_dot, 90.0) * 0.14 + pow(s_dot, 450.0) * 0.45;
+	col += vec3(1.0, 0.86, 0.64) * sun_halo;
+	col += vec3(2.1, 1.95, 1.60) * sun_disc;
 
 	COLOR = col;
 }
@@ -179,11 +186,11 @@ void sky() {
 	env.sky = sky
 	world_env.environment = env
 
-	# Key Sun DirectionalLight3D (warm-white, crisp hull sculpting)
+	# Key Sun DirectionalLight3D (warm-white, crisp hull sculpting without specular blowout)
 	var key_light: DirectionalLight3D = DirectionalLight3D.new()
 	key_light.name = "KeySunLight"
-	key_light.light_color = Color(1.0, 0.96, 0.88)
-	key_light.light_energy = 2.4
+	key_light.light_color = Color(1.0, 0.96, 0.90)
+	key_light.light_energy = 1.65
 	key_light.shadow_enabled = true
 	key_light.directional_shadow_max_distance = 1200.0
 	key_light.basis = Basis.looking_at(-SUN_DIRECTION.normalized(), Vector3.UP)
@@ -193,7 +200,7 @@ void sky() {
 	var fill_light: DirectionalLight3D = DirectionalLight3D.new()
 	fill_light.name = "CoolFillLight"
 	fill_light.light_color = Color(0.58, 0.74, 1.0)
-	fill_light.light_energy = 0.55
+	fill_light.light_energy = 0.42
 	fill_light.shadow_enabled = false
 	var fill_dir: Vector3 = Vector3(-SUN_DIRECTION.x, -0.25, -SUN_DIRECTION.z).normalized()
 	fill_light.basis = Basis.looking_at(-fill_dir, Vector3.UP)

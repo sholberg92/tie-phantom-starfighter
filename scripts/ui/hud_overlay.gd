@@ -372,35 +372,49 @@ func _draw_aim_reticle(c: Control, vp: Vector2, cloak_amount: float) -> void:
 	elif has_lock:
 		bore_col = Color(0.55, 1.0, 0.72, 0.90)
 
-	# Small crisp Imperial boresight cross at exact screen center
-	var gap: float = 8.0
-	var arm: float = 8.5
-	c.draw_line(center + Vector2(-gap - arm, 0.0), center + Vector2(-gap, 0.0), bore_col, 1.5)
-	c.draw_line(center + Vector2(gap, 0.0), center + Vector2(gap + arm, 0.0), bore_col, 1.5)
-	c.draw_line(center + Vector2(0.0, -gap - arm), center + Vector2(0.0, -gap), bore_col, 1.5)
-	c.draw_line(center + Vector2(0.0, gap), center + Vector2(0.0, gap + arm), bore_col, 1.5)
-	c.draw_circle(center, 1.6, bore_col)
+	# Small crisp Imperial fixed boresight cross at exact screen center (where lasers converge!)
+	var gap: float = 7.0
+	var arm: float = 9.0
+	c.draw_line(center + Vector2(-gap - arm, 0.0), center + Vector2(-gap, 0.0), bore_col, 1.6)
+	c.draw_line(center + Vector2(gap, 0.0), center + Vector2(gap + arm, 0.0), bore_col, 1.6)
+	c.draw_line(center + Vector2(0.0, -gap - arm), center + Vector2(0.0, -gap), bore_col, 1.6)
+	c.draw_line(center + Vector2(0.0, gap), center + Vector2(0.0, gap + arm), bore_col, 1.6)
+	c.draw_circle(center, 1.8, bore_col)
 
-	# Subtle floating virtual-joystick cursor & dashed tether line
+	# Star Wars: Squadrons-style tight bounded virtual flight-stick ring around center
+	var stick_radius: float = 64.0
+	var ring_col := Color(bore_col.r, bore_col.g, bore_col.b, 0.22)
+	c.draw_arc(center, stick_radius, 0.0, TAU, 48, ring_col, 1.1, true)
+
 	var aim_ndc_var: Variant = _snapshot.get("aim_ndc", Vector2.ZERO)
 	var aim_ndc: Vector2 = aim_ndc_var if aim_ndc_var is Vector2 else Vector2.ZERO
 	var aim_mag: float = aim_ndc.length()
 
-	if aim_mag > 0.015:
-		var steer_radius: float = minf(vp.x, vp.y) * 0.24
-		var cursor_pos: Vector2 = center + aim_ndc.limit_length(1.15) * steer_radius
-		var tether_alpha: float = clampf(aim_mag * 0.75, 0.14, 0.52)
+	if aim_mag > 0.02:
+		var cursor_pos: Vector2 = center + aim_ndc.limit_length(1.0) * stick_radius
+		var tether_alpha: float = clampf(aim_mag * 0.55, 0.12, 0.42)
 		var tether_col := Color(bore_col.r, bore_col.g, bore_col.b, tether_alpha)
 
 		var dir: Vector2 = (cursor_pos - center).normalized()
-		var line_start: Vector2 = center + dir * (gap + 4.0)
-		var line_end: Vector2 = cursor_pos - dir * 8.0
-		if line_start.distance_to(line_end) > 4.0:
-			_draw_dashed(c, line_start, line_end, tether_col, 1.2, 5.0, 5.0)
+		var line_start: Vector2 = center + dir * (gap + 3.0)
+		var line_end: Vector2 = cursor_pos - dir * 5.0
+		if line_start.distance_to(line_end) > 3.0:
+			c.draw_line(line_start, line_end, tether_col, 1.2)
 
-		var dot_col := Color(bore_col.r, bore_col.g, bore_col.b, clampf(0.45 + aim_mag * 0.45, 0.45, 0.90))
-		c.draw_arc(cursor_pos, 6.5, 0.0, TAU, 20, dot_col, 1.3, true)
-		c.draw_circle(cursor_pos, 2.2, dot_col)
+		var dot_col := Color(bore_col.r, bore_col.g, bore_col.b, clampf(0.45 + aim_mag * 0.50, 0.45, 0.92))
+		c.draw_arc(cursor_pos, 4.5, 0.0, TAU, 16, dot_col, 1.4, true)
+		c.draw_circle(cursor_pos, 1.8, dot_col)
+
+	# If mouse was freed with ESC, show a clean subtle click-to-resume prompt
+	if not bool(_snapshot.get("mouse_captured", true)):
+		var font: Font = ThemeDB.fallback_font
+		if font != null:
+			var msg := "CURSOR FREE  —  CLICK VIEWPORT TO RESUME FLIGHT"
+			var mw: float = font.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+			var pill := Rect2(center.x - (mw + 28.0) * 0.5, center.y + 84.0, mw + 28.0, 26.0)
+			c.draw_rect(pill, Color(0.02, 0.05, 0.09, 0.85), true)
+			c.draw_rect(pill, COL_CLOAK_CYAN, false, 1.2)
+			_draw_text_shadow(c, font, Vector2(pill.position.x + 14.0, pill.position.y + 18.0), msg, 13, COL_IMPERIAL_WHITE)
 
 
 func _draw_targets_and_lock(c: Control, vp: Vector2, font: Font, cloak_amount: float) -> void:
@@ -746,8 +760,9 @@ func _draw_top_right_controls(c: Control, vp: Vector2, font: Font) -> void:
 	var show_help: bool = bool(_snapshot.get("show_help", true))
 	var panel_w: float = 252.0 if show_help else 148.0
 	var rows: Array[Array] = [
-		["MOUSE", "Pitch / Yaw Steer"],
-		["W / S", "Throttle Up / Down"],
+		["MOUSE", "Squadrons Pitch / Yaw"],
+		["W / S", "Speed Up / Slow Down"],
+		["X", "50% Turn Sweet Spot"],
 		["A / D", "Roll Left / Right"],
 		["SHIFT", "Ion Afterburner"],
 		["LMB / SPACE", "Fire Green Lasers"],
@@ -755,8 +770,8 @@ func _draw_top_right_controls(c: Control, vp: Vector2, font: Font) -> void:
 		["B / RMB", "Stygium Cloak"],
 		["C / F5", "1st / 3rd Person"],
 		["V", "Cycle Orbit Cam"],
-		["M", "Mute Audio"],
-		["H", "Toggle Controls"],
+		["ESC", "Free / Capture Mouse"],
+		["H / M", "Controls / Mute"],
 	]
 	var panel_h: float = (34.0 + float(rows.size()) * 17.0) if show_help else 28.0
 	var rect := Rect2(vp.x - panel_w - 20.0, 20.0, panel_w, panel_h)
@@ -821,6 +836,9 @@ func _draw_bottom_left_flight(c: Control, vp: Vector2, font: Font) -> void:
 	var bar_w: float = rect.end.x - 14.0 - bar_x
 
 	_draw_meter_row(c, font, x, y + 20.0, bar_x, bar_w, "THROTTLE", throttle, Color(0.95, 0.68, 0.24, 0.95))
+	# 50% Squadrons peak agility sweet-spot marker on throttle bar
+	var sweet_x: float = bar_x + bar_w * 0.5
+	c.draw_line(Vector2(sweet_x, y + 9.0), Vector2(sweet_x, y + 22.0), Color(1.0, 1.0, 1.0, 0.78), 1.5)
 	_draw_meter_row(c, font, x, y + 40.0, bar_x, bar_w, "ION BOOST", boost_energy, COL_CLOAK_CYAN)
 	_draw_meter_row(c, font, x, y + 60.0, bar_x, bar_w, "LASER CAP", weapon_energy, COL_LASER_GREEN)
 

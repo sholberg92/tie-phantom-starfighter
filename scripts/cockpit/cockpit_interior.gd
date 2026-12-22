@@ -177,7 +177,7 @@ func update_cockpit(delta: float, state: Dictionary) -> void:
 	_smooth_lock = lerpf(_smooth_lock, 1.0 if has_lock else 0.0, clampf(delta * 12.0, 0.0, 1.0))
 
 	if _holo_root != null:
-		_holo_root.position = HOLO_BASE_POS + Vector3(_smooth_aim.x * 0.105, -_smooth_aim.y * 0.068, 0.0)
+		_holo_root.position = HOLO_BASE_POS + Vector3(_smooth_aim.x * 0.022, -_smooth_aim.y * 0.015, 0.0)
 
 	if _mat_holo_main != null:
 		var base_reticle: Color = Color(1.0, 0.36, 0.16, 0.76).lerp(Color(0.22, 0.90, 1.0, 0.82), cloak_amount * 0.65)
@@ -207,11 +207,11 @@ func update_cockpit(delta: float, state: Dictionary) -> void:
 		_ambient_dash_light.light_color = Color(1.0, 0.38, 0.18).lerp(Color(1.0, 0.16, 0.12), hit_flash * 0.7)
 
 	if _laser_flash_light != null:
-		_laser_flash_light.light_energy = fire_flash * 1.35
+		_laser_flash_light.light_energy = fire_flash * 0.70
 
 	if _cloak_bounce_light != null:
 		var shimmer: float = 0.90 + 0.10 * sin(_elapsed * 14.0)
-		_cloak_bounce_light.light_energy = (0.10 * cloak_energy + 1.15 * cloak_amount) * shimmer
+		_cloak_bounce_light.light_energy = (0.06 * cloak_energy + 0.65 * cloak_amount) * shimmer
 
 
 # ==============================================================================

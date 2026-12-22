@@ -1,58 +1,68 @@
 class_name FlightController
 extends Node
 
-## Arcade-smooth 6-DOF Star Wars space fighter controller for the TIE Phantom.
-## Features virtual-joystick mouse steering with deadzone & power curve, keyboard
-## pitch/yaw/roll/strafe, twin-ion afterburner boost, coordinated auto-banking,
-## evasive 360-degree snap barrel roll, and gimbal-lock-free quaternion/basis physics.
+## Star Wars: Squadrons-inspired 6-DOF space fighter controller for the TIE Phantom.
+## - Captured relative mouse driving a tight bounded virtual flight stick with smart
+##   auto-stabilizing recenter (locks rock-steady for surgical aiming; holds outer rim
+##   smoothly for sustained high-G loops).
+## - Zero reverse: W increases throttle, S decreases speed down to 0 m/s stop, X snaps
+##   toward the classic 50% agility sweet spot for maximum turn rate.
+## - High angular damping & tight arcade flight rails (zero loosey-goosey wobble/drift).
 
-const AIM_DEADZONE: float = 0.045
-const AIM_CURVE_EXPONENT: float = 1.45
+const STICK_SENSITIVITY: float = 0.0040
+const STICK_DEADZONE: float = 0.06
+const STICK_CURVE_EXPONENT: float = 1.55
+const STICK_IDLE_DELAY: float = 0.045
+const STICK_PRECISION_RADIUS: float = 0.62
+const STICK_RECENTER_PRECISION: float = 6.2
+const STICK_RECENTER_OUTER: float = 0.45
 
-const CRUISE_SPEED: float = 105.0
-const BOOST_SPEED: float = 195.0
-const STRAFE_SPEED: float = 24.0
-const MIN_THROTTLE: float = -0.25
+const CRUISE_SPEED: float = 115.0
+const BOOST_SPEED: float = 205.0
+const STRAFE_SPEED: float = 22.0
+const MIN_THROTTLE: float = 0.0
 const MAX_THROTTLE: float = 1.0
-const INITIAL_THROTTLE: float = 0.42
-const THROTTLE_RATE: float = 0.78
-const BRAKE_RATE: float = 2.6
+const SWEET_SPOT_THROTTLE: float = 0.50
+const INITIAL_THROTTLE: float = 0.50
+const THROTTLE_RATE: float = 0.85
+const SWEET_SPOT_RATE: float = 2.8
 
 const BOOST_MAX_ENERGY: float = 100.0
-const BOOST_DRAIN_RATE: float = 26.0
+const BOOST_DRAIN_RATE: float = 25.0
 const BOOST_RECHARGE_RATE: float = 16.0
-const BOOST_RECHARGE_DELAY: float = 0.75
+const BOOST_RECHARGE_DELAY: float = 0.70
 const BOOST_MIN_REENGAGE: float = 10.0
 
-const MAX_PITCH_RATE: float = 2.05
-const MAX_YAW_RATE: float = 1.85
-const MAX_ROLL_RATE: float = 2.6
-const AUTO_BANK_FACTOR: float = 0.55
-const ANGULAR_RESPONSE: float = 8.5
+const MAX_PITCH_RATE: float = 2.15
+const MAX_YAW_RATE: float = 1.75
+const MAX_ROLL_RATE: float = 2.95
+const AUTO_BANK_FACTOR: float = 0.28
+const ANGULAR_RESPONSE: float = 24.0
 
-const VELOCITY_GRIP_CRUISE: float = 5.5
-const VELOCITY_GRIP_BOOST: float = 8.2
+const VELOCITY_GRIP_CRUISE: float = 12.5
+const VELOCITY_GRIP_BOOST: float = 15.0
 
-const BARREL_ROLL_DURATION: float = 0.55
+const BARREL_ROLL_DURATION: float = 0.50
 const BARREL_ROLL_COOLDOWN: float = 0.25
 const BARREL_DODGE_SPEED: float = 36.0
 
 var _ship: Node3D = null
-var _active: bool = true
+var _active: bool = false
+var _mouse_captured: bool = false
 
 var _velocity: Vector3 = Vector3.ZERO
 var _angular_vel: Vector3 = Vector3.ZERO
 var _throttle: float = INITIAL_THROTTLE
-var _braking_to_stop: bool = false
+var _seeking_sweet_spot: bool = false
 
 var _boost_energy: float = BOOST_MAX_ENERGY
 var _boost_recharge_timer: float = 0.0
 var _boost_depleted_lock: bool = false
 var _is_boosting: bool = false
 
-var _aim_ndc: Vector2 = Vector2.ZERO
-var _has_mouse_pos: bool = false
-var _last_mouse_pos: Vector2 = Vector2.ZERO
+# Bounded virtual stick in unit circle (-1..1)
+var _stick_vec: Vector2 = Vector2.ZERO
+var _mouse_idle_timer: float = 0.0
 
 var _mouse_left_held: bool = false
 var _pending_fire_tap: bool = false
@@ -79,14 +89,14 @@ var _barrel_dodge_axis: Vector3 = Vector3.RIGHT
 func setup(ship: Node3D) -> void:
 	_ship = ship
 	_throttle = INITIAL_THROTTLE
-	_braking_to_stop = false
+	_seeking_sweet_spot = false
 	_boost_energy = BOOST_MAX_ENERGY
 	_boost_recharge_timer = 0.0
 	_boost_depleted_lock = false
 	_is_boosting = false
 	_angular_vel = Vector3.ZERO
-	_aim_ndc = Vector2.ZERO
-	_has_mouse_pos = false
+	_stick_vec = Vector2.ZERO
+	_mouse_idle_timer = 0.0
 	_barrel_rolling = false
 	_barrel_roll_elapsed = 0.0
 	_barrel_roll_prev_angle = 0.0
@@ -102,25 +112,39 @@ func setup(ship: Node3D) -> void:
 
 func set_active(enabled: bool) -> void:
 	_active = enabled
-	if not _active:
+	if _active:
+		_capture_mouse(true)
+	else:
+		_capture_mouse(false)
 		_mouse_left_held = false
 		_is_boosting = false
+		_stick_vec = Vector2.ZERO
 		_clear_pending_triggers()
 
 
-func handle_input_event(event: InputEvent, viewport_size: Vector2) -> void:
-	if not _active or event == null:
+func _capture_mouse(capture: bool) -> void:
+	_mouse_captured = capture
+	if DisplayServer.get_name() == "headless":
 		return
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if capture else Input.MOUSE_MODE_VISIBLE
 
-	if event is InputEventMouseMotion:
-		var motion: InputEventMouseMotion = event as InputEventMouseMotion
-		_last_mouse_pos = motion.position
-		_has_mouse_pos = true
-		_update_aim_ndc_from_pos(_last_mouse_pos, viewport_size)
+
+func is_mouse_captured() -> bool:
+	return _mouse_captured
+
+
+func handle_input_event(event: InputEvent, _viewport_size: Vector2) -> void:
+	if not _active or event == null:
 		return
 
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and not _mouse_captured:
+			_capture_mouse(true)
+			_stick_vec = Vector2.ZERO
+			return
+		if not _mouse_captured:
+			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			_mouse_left_held = mb.pressed
 			if mb.pressed:
@@ -129,9 +153,25 @@ func handle_input_event(event: InputEvent, viewport_size: Vector2) -> void:
 			_pending_cloak_toggle = true
 		return
 
+	if event is InputEventMouseMotion:
+		if not _mouse_captured:
+			return
+		var motion: InputEventMouseMotion = event as InputEventMouseMotion
+		_stick_vec += motion.relative * STICK_SENSITIVITY
+		if _stick_vec.length_squared() > 1.0:
+			_stick_vec = _stick_vec.normalized()
+		_mouse_idle_timer = 0.0
+		return
+
 	if event is InputEventKey:
 		var key_ev: InputEventKey = event as InputEventKey
 		if not key_ev.pressed or key_ev.echo:
+			return
+
+		if key_ev.keycode == KEY_ESCAPE:
+			_capture_mouse(not _mouse_captured)
+			_stick_vec = Vector2.ZERO
+			_mouse_left_held = false
 			return
 
 		match key_ev.keycode:
@@ -164,13 +204,12 @@ func handle_input_event(event: InputEvent, viewport_size: Vector2) -> void:
 			KEY_SPACE:
 				_pending_fire_tap = true
 			KEY_X:
-				_braking_to_stop = true
-			KEY_ESCAPE, KEY_TAB:
-				_aim_ndc = Vector2.ZERO
-				_has_mouse_pos = false
+				_seeking_sweet_spot = true
+			KEY_TAB:
+				_stick_vec = Vector2.ZERO
 
 
-func update_flight(delta: float, viewport_size: Vector2) -> Dictionary:
+func update_flight(delta: float, _viewport_size: Vector2) -> Dictionary:
 	var cloak_toggled: bool = _pending_cloak_toggle
 	var camera_toggle_3p: bool = _pending_camera_toggle_3p
 	var camera_cycled: bool = _pending_camera_cycle
@@ -193,23 +232,37 @@ func update_flight(delta: float, viewport_size: Vector2) -> Dictionary:
 			"pitch_input": 0.0,
 			"yaw_input": 0.0,
 			"roll_input": 0.0,
-			"aim_ndc": _aim_ndc,
+			"aim_ndc": _stick_vec,
 			"firing": false,
 			"cloak_toggled": false,
+			"camera_toggle_3p": false,
 			"camera_cycled": false,
 			"fire_mode_changed": -1,
 			"reset_targets": false,
 			"toggle_help": false,
 			"toggle_mute": false,
 			"barrel_rolling": false,
+			"mouse_captured": _mouse_captured,
 		}
 
-	if _has_mouse_pos:
-		_update_aim_ndc_from_pos(_last_mouse_pos, viewport_size)
+	# 1. Smart Dual-Zone Virtual-Stick Stabilization (Squadrons-style crisp aiming)
+	_mouse_idle_timer += delta
+	if _mouse_idle_timer > STICK_IDLE_DELAY and _stick_vec.length_squared() > 0.0:
+		var mag: float = _stick_vec.length()
+		if mag < STICK_PRECISION_RADIUS:
+			# Rapidly stabilize to zero so nose freezes rock-steady on target
+			_stick_vec = _stick_vec * exp(-STICK_RECENTER_PRECISION * delta)
+			if _stick_vec.length() < 0.025:
+				_stick_vec = Vector2.ZERO
+		else:
+			# Gentle outer-rim decay so sustained hard turns hold smoothly
+			var new_mag: float = maxf(0.0, mag - STICK_RECENTER_OUTER * delta)
+			_stick_vec = _stick_vec.normalized() * new_mag
 
-	# 1. Virtual-joystick mouse steering + Arrow key steering
-	var mouse_yaw: float = _apply_response_curve(_aim_ndc.x)
-	var mouse_pitch: float = _apply_response_curve(-_aim_ndc.y)
+	# Radial deadzone + smooth precision power curve
+	var stick_steer: Vector2 = _apply_radial_curve(_stick_vec)
+	var mouse_yaw: float = stick_steer.x
+	var mouse_pitch: float = -stick_steer.y
 
 	var key_pitch: float = (1.0 if Input.is_key_pressed(KEY_UP) else 0.0) - (1.0 if Input.is_key_pressed(KEY_DOWN) else 0.0)
 	var key_yaw: float = (1.0 if Input.is_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_key_pressed(KEY_LEFT) else 0.0)
@@ -217,29 +270,31 @@ func update_flight(delta: float, viewport_size: Vector2) -> Dictionary:
 	var pitch_input: float = clampf(mouse_pitch + key_pitch, -1.0, 1.0)
 	var yaw_input: float = clampf(mouse_yaw + key_yaw, -1.0, 1.0)
 
-	# 2. Manual Roll (A / D) + Automatic Coordinated Banking
+	# 2. Manual Roll (A / D) + Subtle Coordinated Banking
 	var manual_roll: float = (1.0 if Input.is_key_pressed(KEY_D) else 0.0) - (1.0 if Input.is_key_pressed(KEY_A) else 0.0)
 	var manual_roll_active: bool = absf(manual_roll) > 0.01
 
-	# 3. Throttle (W / S / X)
+	# 3. Forward-Only Throttle (W accelerates, S slows to 0 m/s stop — NEVER reverse; X snaps to 50% agility sweet spot)
 	var throttle_up: bool = Input.is_key_pressed(KEY_W)
 	var throttle_down: bool = Input.is_key_pressed(KEY_S)
-	var brake_held: bool = Input.is_key_pressed(KEY_X)
 
 	if throttle_up or throttle_down:
-		_braking_to_stop = false
+		_seeking_sweet_spot = false
 		var throttle_dir: float = (1.0 if throttle_up else 0.0) - (1.0 if throttle_down else 0.0)
 		_throttle = clampf(_throttle + throttle_dir * THROTTLE_RATE * delta, MIN_THROTTLE, MAX_THROTTLE)
-	elif brake_held or _braking_to_stop:
-		_throttle = move_toward(_throttle, 0.0, BRAKE_RATE * delta)
-		if is_zero_approx(_throttle):
-			_throttle = 0.0
-			_braking_to_stop = false
+	elif _seeking_sweet_spot:
+		_throttle = move_toward(_throttle, SWEET_SPOT_THROTTLE, SWEET_SPOT_RATE * delta)
+		if is_equal_approx(_throttle, SWEET_SPOT_THROTTLE):
+			_throttle = SWEET_SPOT_THROTTLE
+			_seeking_sweet_spot = false
+
+	# Classic Star Wars: Squadrons 50% throttle maneuverability sweet spot
+	var agility_mult: float = 1.24 - absf(_throttle - SWEET_SPOT_THROTTLE) * 0.56
 
 	# 4. Twin-Ion Afterburner Boost (Shift)
 	var boost_pressed: bool = Input.is_key_pressed(KEY_SHIFT)
 	if boost_pressed:
-		_braking_to_stop = false
+		_seeking_sweet_spot = false
 
 	if _boost_depleted_lock and _boost_energy >= BOOST_MIN_REENGAGE:
 		_boost_depleted_lock = false
@@ -270,11 +325,9 @@ func update_flight(delta: float, viewport_size: Vector2) -> Dictionary:
 	if _barrel_rolling:
 		_barrel_roll_elapsed += delta
 		var u: float = clampf(_barrel_roll_elapsed / BARREL_ROLL_DURATION, 0.0, 1.0)
-		# Smooth raised-cosine integral: starts & ends at 0 angular speed, rotates exact TAU (360 deg)
 		var cumulative_angle: float = TAU * u - sin(TAU * u)
 		var step_angle: float = cumulative_angle - _barrel_roll_prev_angle
 		_barrel_roll_prev_angle = cumulative_angle
-		# Negative Z rotation rolls right; positive Z rotation rolls left
 		barrel_roll_delta_angle = -_barrel_roll_dir * step_angle
 		barrel_dodge_vel = _barrel_dodge_axis * (sin(PI * u) * BARREL_DODGE_SPEED)
 
@@ -282,9 +335,9 @@ func update_flight(delta: float, viewport_size: Vector2) -> Dictionary:
 			_barrel_rolling = false
 			_barrel_roll_cooldown_timer = BARREL_ROLL_COOLDOWN
 
-	# 6. Smooth Angular Velocity & Gimbal-Lock-Free Local Basis Rotations
-	var target_pitch_rate: float = pitch_input * MAX_PITCH_RATE
-	var target_yaw_rate: float = -yaw_input * MAX_YAW_RATE
+	# 6. Razor-Sharp Angular Velocity & Gimbal-Lock-Free Local Basis Rotations
+	var target_pitch_rate: float = pitch_input * MAX_PITCH_RATE * agility_mult
+	var target_yaw_rate: float = -yaw_input * MAX_YAW_RATE * agility_mult
 	var target_roll_rate: float = 0.0
 	var reported_roll_input: float = 0.0
 
@@ -292,7 +345,6 @@ func update_flight(delta: float, viewport_size: Vector2) -> Dictionary:
 		target_roll_rate = -manual_roll * MAX_ROLL_RATE
 		reported_roll_input = manual_roll
 	else:
-		# Subtle coordinated banking into dogfight turns (-yaw * 0.55)
 		target_roll_rate = -yaw_input * AUTO_BANK_FACTOR
 		reported_roll_input = clampf(yaw_input * (AUTO_BANK_FACTOR / MAX_ROLL_RATE), -1.0, 1.0)
 
@@ -316,7 +368,7 @@ func update_flight(delta: float, viewport_size: Vector2) -> Dictionary:
 
 	_ship.basis = _ship.basis.orthonormalized()
 
-	# 7. Lateral Micro-Thruster Strafe (Q / E) & Arcade-Grip Velocity Blending
+	# 7. Lateral Micro-Thruster Strafe (Q / E) & Tight Arcade Flight Rails
 	var strafe_input: float = (1.0 if Input.is_key_pressed(KEY_E) else 0.0) - (1.0 if Input.is_key_pressed(KEY_Q) else 0.0)
 	var ship_basis: Basis = _ship.global_transform.basis
 	var forward_dir: Vector3 = -ship_basis.z
@@ -332,7 +384,7 @@ func update_flight(delta: float, viewport_size: Vector2) -> Dictionary:
 	_ship.global_position += _velocity * delta
 
 	# 8. Continuous Firing Check (LMB or Space)
-	var mouse_lmb_now: bool = _mouse_left_held and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var mouse_lmb_now: bool = _mouse_captured and _mouse_left_held and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_mouse_left_held = false
 	var firing: bool = mouse_lmb_now or fire_tap or Input.is_key_pressed(KEY_SPACE)
@@ -347,7 +399,7 @@ func update_flight(delta: float, viewport_size: Vector2) -> Dictionary:
 		"pitch_input": pitch_input,
 		"yaw_input": yaw_input,
 		"roll_input": reported_roll_input,
-		"aim_ndc": _aim_ndc,
+		"aim_ndc": _stick_vec,
 		"firing": firing,
 		"cloak_toggled": cloak_toggled,
 		"camera_toggle_3p": camera_toggle_3p,
@@ -357,41 +409,31 @@ func update_flight(delta: float, viewport_size: Vector2) -> Dictionary:
 		"toggle_help": toggle_help,
 		"toggle_mute": toggle_mute,
 		"barrel_rolling": _barrel_rolling,
+		"mouse_captured": _mouse_captured,
 	}
 
 
-func _update_aim_ndc_from_pos(pos: Vector2, viewport_size: Vector2) -> void:
-	if viewport_size.x <= 1.0 or viewport_size.y <= 1.0:
-		return
-	var nx: float = clampf((pos.x / viewport_size.x) * 2.0 - 1.0, -1.0, 1.0)
-	var ny: float = clampf((pos.y / viewport_size.y) * 2.0 - 1.0, -1.0, 1.0)
-	_aim_ndc = Vector2(nx, ny)
-
-
-func _apply_response_curve(value: float) -> float:
-	var mag: float = absf(value)
-	if mag <= AIM_DEADZONE:
-		return 0.0
-	var normalized: float = clampf((mag - AIM_DEADZONE) / (1.0 - AIM_DEADZONE), 0.0, 1.0)
-	return signf(value) * pow(normalized, AIM_CURVE_EXPONENT)
+func _apply_radial_curve(v: Vector2) -> Vector2:
+	var mag: float = v.length()
+	if mag <= STICK_DEADZONE:
+		return Vector2.ZERO
+	var norm: float = clampf((mag - STICK_DEADZONE) / (1.0 - STICK_DEADZONE), 0.0, 1.0)
+	var curved: float = pow(norm, STICK_CURVE_EXPONENT)
+	return (v / mag) * curved
 
 
 func _start_barrel_roll(manual_roll: float, yaw_input: float) -> void:
+	_barrel_rolling = true
+	_barrel_roll_elapsed = 0.0
+	_barrel_roll_prev_angle = 0.0
 	if absf(manual_roll) > 0.1:
 		_barrel_roll_dir = signf(manual_roll)
-	elif absf(yaw_input) > 0.12:
+	elif absf(yaw_input) > 0.15:
 		_barrel_roll_dir = signf(yaw_input)
 	else:
 		_barrel_roll_dir = _barrel_roll_alt
 		_barrel_roll_alt = -_barrel_roll_alt
-
-	_barrel_rolling = true
-	_barrel_roll_elapsed = 0.0
-	_barrel_roll_prev_angle = 0.0
-	if is_instance_valid(_ship):
-		_barrel_dodge_axis = (_ship.global_transform.basis.x * _barrel_roll_dir).normalized()
-	else:
-		_barrel_dodge_axis = Vector3.RIGHT * _barrel_roll_dir
+	_barrel_dodge_axis = (_ship.global_transform.basis.x * _barrel_roll_dir).normalized()
 
 
 func _clear_pending_triggers() -> void:

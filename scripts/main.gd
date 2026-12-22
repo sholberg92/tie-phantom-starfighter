@@ -225,20 +225,17 @@ func _process(delta: float) -> void:
 		_laser_system.get_bolt_speed()
 	)
 
-	# Find best locked target closest to center / aim reticle
+	# Find best locked target closest to the FIXED CENTER BORESIGHT (Star Wars: Squadrons style)
 	var aim_ndc: Vector2 = flight_state.get("aim_ndc", Vector2.ZERO)
-	var aim_screen := Vector2(
-		(aim_ndc.x * 0.5 + 0.5) * vp_size.x,
-		(aim_ndc.y * 0.5 + 0.5) * vp_size.y
-	)
+	var boresight_screen := vp_size * 0.5
 	var locked_target: Dictionary = {}
 	var best_score: float = INF
 	for t in targets_snap:
 		if not t.get("in_front", false):
 			continue
 		var sp: Vector2 = t.get("screen_pos", Vector2.ZERO)
-		var px_dist := sp.distance_to(aim_screen)
-		if px_dist < 260.0 and px_dist < best_score:
+		var px_dist := sp.distance_to(boresight_screen)
+		if px_dist < 280.0 and px_dist < best_score:
 			best_score = px_dist
 			locked_target = t
 
@@ -254,8 +251,8 @@ func _process(delta: float) -> void:
 		if _cloak_active:
 			_set_cloak(false)
 
-		# Determine exact 3D convergence aim point
-		var aim_point := _compute_aim_point(cam, aim_screen, locked_target)
+		# Determine exact 3D convergence aim point straight down fixed ship boresight
+		var aim_point := _compute_aim_point(cam, boresight_screen, locked_target)
 		var muzzles: Array[Transform3D] = []
 		for i in range(GameConfig.CANNON_MUZZLES.size()):
 			muzzles.append(_tie_ship.get_muzzle_global_transform(i))
@@ -385,6 +382,7 @@ func _process(delta: float) -> void:
 		"cloak_energy": _cloak_energy,
 		"ambush_window": _ambush_window,
 		"aim_ndc": aim_ndc,
+		"mouse_captured": flight_state.get("mouse_captured", true),
 		"score": _score,
 		"kills": _kills,
 		"ambush_kills": _ambush_kills,
@@ -396,20 +394,21 @@ func _process(delta: float) -> void:
 	})
 
 
-func _compute_aim_point(cam: Camera3D, aim_screen: Vector2, locked_target: Dictionary) -> Vector3:
-	# Aim through the virtual reticle ray from the camera; converge at locked target distance or 320m
-	var ray_origin := cam.project_ray_origin(aim_screen)
-	var ray_dir := cam.project_ray_normal(aim_screen)
+func _compute_aim_point(cam: Camera3D, boresight_screen: Vector2, locked_target: Dictionary) -> Vector3:
+	# Star Wars: Squadrons fixed boresight firing: lasers always fire straight ahead down the
+	# ship's nose boresight, converging at locked target distance (or 320m), with subtle
+	# standard-laser gimbal convergence ONLY when the target's lead pip is inside a tight 44px cone!
+	var ship_fwd := (-_ship_root.global_transform.basis.z).normalized()
+	var ship_origin := _ship_root.global_position
 	var converge_dist := 320.0
 	if not locked_target.is_empty():
 		var dist: float = float(locked_target.get("distance", 320.0))
 		converge_dist = clampf(dist, 45.0, 900.0)
-		# Gentle magnetic aim-assist when cursor is very close to lead pip
 		if locked_target.get("lead_in_front", false):
 			var lead_sp: Vector2 = locked_target.get("lead_screen_pos", Vector2.ZERO)
-			if lead_sp.distance_to(aim_screen) < 55.0:
+			if lead_sp.distance_to(boresight_screen) < 44.0:
 				var world_pos: Vector3 = locked_target.get("world_pos", Vector3.ZERO)
 				var vel: Vector3 = locked_target.get("velocity", Vector3.ZERO)
 				var t_flight := dist / _laser_system.get_bolt_speed()
 				return world_pos + vel * t_flight
-	return ray_origin + ray_dir * converge_dist
+	return ship_origin + ship_fwd * converge_dist
