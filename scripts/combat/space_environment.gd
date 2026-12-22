@@ -74,46 +74,91 @@ shader_type sky;
 
 uniform vec3 sun_dir = vec3(0.54, 0.36, -0.76);
 
-float hash31(vec3 p) {
-	p = fract(p * vec3(443.8975, 397.2973, 491.1871));
-	p += dot(p, p.yxz + 19.19);
-	return fract((p.x + p.y) * p.z);
-}
-
 vec3 hash33(vec3 p) {
-	p = fract(p * vec3(443.897, 441.423, 437.195));
-	p += dot(p, p.yxz + 19.19);
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
 	return fract((p.xxy + p.yxx) * p.zyx);
 }
 
-float noise3d(vec3 p) {
-	vec3 i = floor(p);
-	vec3 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
-	float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
-	float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
-	float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
-	float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
-	float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
-	float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
-	float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
-	float nx00 = mix(n000, n100, f.x);
-	float nx10 = mix(n010, n110, f.x);
-	float nx01 = mix(n001, n101, f.x);
-	float nx11 = mix(n011, n111, f.x);
-	float nxy0 = mix(nx00, nx10, f.y);
-	float nxy1 = mix(nx01, nx11, f.y);
-	return mix(nxy0, nxy1, f.z);
+// True 3D Simplex Noise (Ashima / Gustavson) — zero cubic grid seams!
+vec4 mod289_4(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+vec3 mod289_3(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+vec4 permute(vec4 x) { return mod289_4(((x * 34.0) + 1.0) * x); }
+vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+float snoise(vec3 v) {
+	const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+	const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+
+	vec3 i  = floor(v + dot(v, C.yyy));
+	vec3 x0 = v - i + dot(i, C.xxx);
+
+	vec3 g = step(x0.yzx, x0.xyz);
+	vec3 l = 1.0 - g;
+	vec3 i1 = min(g.xyz, l.zxy);
+	vec3 i2 = max(g.xyz, l.zxy);
+
+	vec3 x1 = x0 - i1 + C.xxx;
+	vec3 x2 = x0 - i2 + C.yyy;
+	vec3 x3 = x0 - D.yyy;
+
+	i = mod289_3(i);
+	vec4 p = permute(permute(permute(
+		i.z + vec4(0.0, i1.z, i2.z, 1.0))
+		+ i.y + vec4(0.0, i1.y, i2.y, 1.0))
+		+ i.x + vec4(0.0, i1.x, i2.x, 1.0));
+
+	float n_ = 0.142857142857;
+	vec3 ns = n_ * D.wyz - D.xzx;
+
+	vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+	vec4 x_ = floor(j * ns.z);
+	vec4 y_ = floor(j - 7.0 * x_);
+
+	vec4 x = x_ * ns.x + ns.yyyy;
+	vec4 y = y_ * ns.x + ns.yyyy;
+	vec4 h = 1.0 - abs(x) - abs(y);
+
+	vec4 b0 = vec4(x.xy, y.xy);
+	vec4 b1 = vec4(x.zw, y.zw);
+
+	vec4 s0 = floor(b0) * 2.0 + 1.0;
+	vec4 s1 = floor(b1) * 2.0 + 1.0;
+	vec4 sh = -step(h, vec4(0.0));
+
+	vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+	vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+
+	vec3 p0 = vec3(a0.xy, h.x);
+	vec3 p1 = vec3(a0.zw, h.y);
+	vec3 p2 = vec3(a1.xy, h.z);
+	vec3 p3 = vec3(a1.zw, h.w);
+
+	vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+	p0 *= norm.x;
+	p1 *= norm.y;
+	p2 *= norm.z;
+	p3 *= norm.w;
+
+	vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+	m = m * m;
+	return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
 }
+
+// Orthonormal 3D rotation between octaves eliminates any directional artifacts
+const mat3 OCT_ROT = mat3(
+	vec3(0.00,  0.80,  0.60),
+	vec3(-0.80,  0.36, -0.48),
+	vec3(-0.60, -0.48,  0.64)
+);
 
 float fbm(vec3 p) {
 	float v = 0.0;
-	float a = 0.52;
-	for (int i = 0; i < 4; i++) {
-		v += a * noise3d(p);
-		p = p * 2.08 + vec3(13.7, -7.3, 5.1);
-		a *= 0.48;
+	float a = 0.5;
+	for (int i = 0; i < 5; i++) {
+		v += a * (snoise(p) * 0.5 + 0.5);
+		p = OCT_ROT * p * 2.07 + vec3(7.3, -4.1, 3.7);
+		a *= 0.5;
 	}
 	return v;
 }
@@ -126,44 +171,49 @@ vec3 star_layer(vec3 dir, float scale, float threshold, float size_sharpness, fl
 	if (rnd.x < threshold) {
 		return vec3(0.0);
 	}
-	vec3 offset = (rnd - 0.5) * 0.62;
+	vec3 offset = (rnd - 0.5) * 0.52;
 	float d = length(local - offset);
 	float core = exp(-d * d * size_sharpness);
-	float twinkle = 0.88 + 0.12 * sin(TIME * (1.2 + rnd.y * 3.0) + rnd.z * 62.83);
+	float twinkle = 0.90 + 0.10 * sin(TIME * (1.2 + rnd.y * 2.5) + rnd.z * 62.83);
 
-	// Realistic star color temperature palette (blue-white, crisp white, warm gold)
-	vec3 tint = mix(vec3(0.72, 0.85, 1.0), vec3(1.0, 0.97, 0.90), rnd.y);
-	tint = mix(tint, vec3(1.0, 0.78, 0.54), smoothstep(0.72, 1.0, rnd.z));
-	float mag = pow((rnd.x - threshold) / (1.0 - threshold), 1.45);
-	return tint * core * brightness * (0.45 + 1.4 * mag) * twinkle;
+	vec3 tint = mix(vec3(0.72, 0.86, 1.0), vec3(1.0, 0.97, 0.90), rnd.y);
+	tint = mix(tint, vec3(1.0, 0.78, 0.54), smoothstep(0.74, 1.0, rnd.z));
+	float mag = pow((rnd.x - threshold) / (1.0 - threshold), 1.5);
+	return tint * core * brightness * (0.40 + 1.35 * mag) * twinkle;
 }
 
 void sky() {
 	vec3 dir = normalize(EYEDIR);
 
-	// Deep Imperial outer-rim void base
-	vec3 col = vec3(0.005, 0.008, 0.016);
+	// Deep outer-rim void base
+	vec3 col = vec3(0.004, 0.006, 0.014);
 
-	// Subtle oblique galactic dust & nebula band (indigo / teal / warm amber)
+	// Organic domain-warped galactic dust & nebula clouds (100% seamless in 3D)
+	vec3 warp = vec3(
+		fbm(dir * 2.1 + vec3(1.7, -2.3, 0.9)),
+		fbm(dir * 2.1 + vec3(-3.1, 1.4, 2.8)),
+		fbm(dir * 2.1 + vec3(2.4, 2.9, -1.6))
+	) - 0.5;
+
 	vec3 band_normal = normalize(vec3(0.28, 0.84, 0.46));
-	float band_dist = abs(dot(dir, band_normal));
-	float band_mask = exp(-band_dist * band_dist * 6.5);
+	float band_dist = abs(dot(normalize(dir + warp * 0.28), band_normal));
+	float band_mask = exp(-band_dist * band_dist * 5.2);
 
-	float n1 = fbm(dir * 3.2 + vec3(1.5, -0.8, 2.3));
-	float n2 = fbm(dir * 6.5 - vec3(2.1, 1.4, -1.7));
-	float dust_lane = smoothstep(0.38, 0.72, n2);
+	float n1 = fbm(dir * 2.4 + warp * 1.15);
+	float n2 = fbm(dir * 4.8 - warp * 1.35 + vec3(4.2, -1.9, 2.7));
+	float dark_rift = smoothstep(0.46, 0.76, fbm(dir * 5.6 + warp * 1.6 + vec3(-2.5, 3.1, -1.4)));
 
-	vec3 indigo_neb = vec3(0.035, 0.055, 0.145) * smoothstep(0.32, 0.82, n1);
-	vec3 teal_neb = vec3(0.018, 0.085, 0.115) * smoothstep(0.45, 0.86, n2);
-	vec3 amber_neb = vec3(0.115, 0.055, 0.025) * smoothstep(0.55, 0.92, n1 * n2 * 1.45);
+	vec3 indigo_neb = vec3(0.032, 0.052, 0.135) * smoothstep(0.32, 0.82, n1);
+	vec3 teal_neb = vec3(0.016, 0.078, 0.110) * smoothstep(0.46, 0.86, n2);
+	vec3 amber_neb = vec3(0.110, 0.052, 0.022) * smoothstep(0.56, 0.90, n1 * n2 * 1.45);
 
-	col += (indigo_neb + teal_neb * 0.75 + amber_neb * 0.55) * band_mask * (1.15 - 0.45 * dust_lane);
-	col += indigo_neb * 0.18;
+	col += (indigo_neb + teal_neb * 0.72 + amber_neb * 0.58) * band_mask * (1.0 - 0.58 * dark_rift);
+	col += indigo_neb * 0.16;
 
 	// Multi-layered crisp seamless 3D starfield
-	col += star_layer(dir, 130.0, 0.955, 58.0, 2.3);
-	col += star_layer(dir, 260.0, 0.935, 72.0, 1.25);
-	col += star_layer(dir, 460.0, 0.910, 86.0, 0.65);
+	col += star_layer(dir, 140.0, 0.958, 66.0, 2.1);
+	col += star_layer(dir, 270.0, 0.938, 78.0, 1.2);
+	col += star_layer(dir, 480.0, 0.912, 92.0, 0.6);
 
 	// Crisp distant rim sun (no screen-washing glare)
 	vec3 s_dir = normalize(sun_dir);
@@ -182,6 +232,7 @@ void sky() {
 	sky_mat.set_shader_parameter("sun_dir", SUN_DIRECTION.normalized())
 
 	var sky: Sky = Sky.new()
+	sky.process_mode = Sky.PROCESS_MODE_REALTIME
 	sky.sky_material = sky_mat
 	env.sky = sky
 	world_env.environment = env
