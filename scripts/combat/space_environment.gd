@@ -11,11 +11,20 @@ const DUST_HALF_SIZE: float = 80.0
 
 const SUN_DIRECTION: Vector3 = Vector3(0.54, 0.36, -0.76)
 
+const ASTEROID_ROCK_TEX_PATH: String = "res://assets/textures/asteroid_rock_albedo.jpg"
+const GAS_GIANT_TEX_PATH: String = "res://assets/textures/gas_giant_albedo.jpg"
+const NEBULA_CLOUD_TEX_PATH: String = "res://assets/textures/starwars_nebula_cloud.jpg"
+const ASTEROID_ROCK_SHADER_PATH: String = "res://shaders/asteroid_rock.gdshader"
+const NEBULA_BACKDROP_SHADER_PATH: String = "res://shaders/nebula_backdrop.gdshader"
+
 class AsteroidRecord:
 	var node: MeshInstance3D
 	var angular_vel: Vector3
 
 var _star_destroyer_root: Node3D
+var _nebula_root: Node3D
+var _asteroid_shader: Shader
+var _asteroid_rock_tex: Texture2D
 var _engine_glow_mats: Array[StandardMaterial3D] = []
 var _engine_light: OmniLight3D
 var _bridge_beacons: Array[StandardMaterial3D] = []
@@ -33,12 +42,120 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.seed = 19770525
+	_asteroid_shader = ResourceLoader.load(ASTEROID_ROCK_SHADER_PATH) as Shader
+	_asteroid_rock_tex = _load_texture_robust(ASTEROID_ROCK_TEX_PATH)
 	_setup_world_environment_and_lights()
+	_setup_nebula_vista()
 	_setup_star_destroyer()
 	_setup_distant_planet_and_moon()
 	_setup_asteroid_belt()
 	_setup_training_pylons()
 	_setup_space_dust()
+
+
+func _load_texture_robust(res_path: String) -> Texture2D:
+	if FileAccess.file_exists(res_path + ".import") or FileAccess.file_exists(res_path + ".remap"):
+		var loaded: Texture2D = ResourceLoader.load(res_path) as Texture2D
+		if loaded != null:
+			return loaded
+	var abs_path: String = ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_path):
+		var img: Image = Image.load_from_file(abs_path)
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			return ImageTexture.create_from_image(img)
+	return ResourceLoader.load(res_path) as Texture2D
+
+
+func _setup_nebula_vista() -> void:
+	_nebula_root = Node3D.new()
+	_nebula_root.name = "DistantNebulaVista"
+	add_child(_nebula_root)
+
+	var nebula_shader: Shader = ResourceLoader.load(NEBULA_BACKDROP_SHADER_PATH) as Shader
+	var nebula_tex: Texture2D = _load_texture_robust(NEBULA_CLOUD_TEX_PATH)
+	if nebula_shader == null or nebula_tex == null:
+		return
+
+	var nebula_mat: ShaderMaterial = ShaderMaterial.new()
+	nebula_mat.shader = nebula_shader
+	nebula_mat.set_shader_parameter("nebula_tex", nebula_tex)
+	nebula_mat.set_shader_parameter("intensity", 0.62)
+	nebula_mat.set_shader_parameter("tint", Color(1.0, 1.0, 1.0))
+
+	# Colossal curved spherical sky patch (110 deg wide x 62 deg tall -> matches 16:9 aspect)
+	var patch_mesh: ArrayMesh = _create_spherical_patch_mesh(5200.0, 110.0, 62.0, 32, 20)
+	var nebula_mi: MeshInstance3D = MeshInstance3D.new()
+	nebula_mi.name = "StarWarsNebulaDome"
+	nebula_mi.mesh = patch_mesh
+	nebula_mi.material_override = nebula_mat
+	# Frame ahead-left & upper-center behind the Star Destroyer and ringed gas giant
+	nebula_mi.rotation_degrees = Vector3(11.0, 14.0, -8.0)
+	nebula_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	nebula_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	nebula_mi.extra_cull_margin = 16000.0
+	nebula_mi.sorting_offset = -500.0
+	_nebula_root.add_child(nebula_mi)
+
+
+func _create_spherical_patch_mesh(
+	radius: float,
+	arc_width_deg: float,
+	arc_height_deg: float,
+	seg_x: int,
+	seg_y: int
+) -> ArrayMesh:
+	var half_w: float = deg_to_rad(arc_width_deg * 0.5)
+	var half_h: float = deg_to_rad(arc_height_deg * 0.5)
+
+	var verts: PackedVector3Array = PackedVector3Array()
+	var norms: PackedVector3Array = PackedVector3Array()
+	var uvs: PackedVector2Array = PackedVector2Array()
+	var idx: PackedInt32Array = PackedInt32Array()
+
+	for iy: int in range(seg_y + 1):
+		var v: float = float(iy) / float(seg_y)
+		var el: float = lerpf(half_h, -half_h, v)
+		var cos_el: float = cos(el)
+		var sin_el: float = sin(el)
+		for ix: int in range(seg_x + 1):
+			var u: float = float(ix) / float(seg_x)
+			var az: float = lerpf(-half_w, half_w, u)
+			var pos: Vector3 = Vector3(
+				radius * cos_el * sin(az),
+				radius * sin_el,
+				-radius * cos_el * cos(az)
+			)
+			verts.append(pos)
+			norms.append(-pos.normalized())
+			uvs.append(Vector2(u, v))
+
+	var row_stride: int = seg_x + 1
+	for iy: int in range(seg_y):
+		for ix: int in range(seg_x):
+			var a: int = iy * row_stride + ix
+			var b: int = a + 1
+			var c: int = (iy + 1) * row_stride + ix
+			var d: int = c + 1
+
+			idx.append(a)
+			idx.append(b)
+			idx.append(d)
+
+			idx.append(a)
+			idx.append(d)
+			idx.append(c)
+
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = idx
+
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 func _setup_world_environment_and_lights() -> void:
@@ -417,96 +534,188 @@ func _setup_distant_planet_and_moon() -> void:
 	planet_root.position = Vector3(1650.0, 520.0, -2100.0)
 	add_child(planet_root)
 
-	# Banded gas giant with atmospheric rim scattering
+	var planet_radius: float = 400.0
+	var gas_giant_tex: Texture2D = _load_texture_robust(GAS_GIANT_TEX_PATH)
+
+	# Nano Banana equirectangular gas giant with seamless wrap drift, gibbous phase lighting & Rayleigh limb
 	var planet_shader: Shader = Shader.new()
 	planet_shader.code = """
 shader_type spatial;
-render_mode cull_back;
+render_mode cull_back, unshaded;
 
-uniform vec3 sun_dir = vec3(0.54, 0.36, -0.76);
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec3 sun_dir = vec3(0.62, 0.48, 0.62);
+uniform float drift_speed = 0.0018;
+
+varying vec3 world_norm;
+
+void vertex() {
+	world_norm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
 
 void fragment() {
-	vec3 n = normalize(NORMAL);
+	vec3 wn = normalize(world_norm);
+	vec3 vn = normalize(NORMAL);
 	vec3 v = normalize(VIEW);
-	float lat = UV.y * 2.0 - 1.0;
+	vec3 s_dir = normalize(sun_dir);
 
-	float bands = sin(lat * 26.0) * 0.5 + 0.5;
-	float sub_bands = sin(lat * 64.0 + sin(UV.x * 18.849) * 0.8) * 0.5 + 0.5;
-	vec3 col_a = vec3(0.16, 0.25, 0.36);
-	vec3 col_b = vec3(0.42, 0.36, 0.28);
-	vec3 col_c = vec3(0.62, 0.54, 0.42);
-	vec3 surf = mix(col_a, col_b, bands);
-	surf = mix(surf, col_c, sub_bands * 0.38);
+	// Slow gentle atmospheric drift with C1-continuous horizontal seam crossfade
+	float u_scroll = fract(UV.x + TIME * drift_speed);
+	float blend_w = 0.06;
+	float u_main = u_scroll * (1.0 - blend_w);
+	float u_seam = clamp(u_main + (1.0 - blend_w), 0.0, 1.0);
+	float seam_blend = 1.0 - smoothstep(0.0, blend_w, u_scroll);
 
-	float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.2);
-	ALBEDO = surf;
-	ROUGHNESS = 0.88;
-	METALLIC = 0.0;
-	EMISSION = vec3(0.14, 0.34, 0.58) * rim * 0.65;
+	vec3 tex_main = texture(albedo_tex, vec2(u_main, UV.y)).rgb;
+	vec3 tex_seam = texture(albedo_tex, vec2(u_seam, UV.y)).rgb;
+	vec3 surf = mix(tex_main, tex_seam, seam_blend);
+
+	// Cinematic 3/4 gibbous sun phase so the painted cloud bands & storm vortices read crisply
+	float ndotl = dot(wn, s_dir);
+	float diffuse = smoothstep(-0.22, 0.72, ndotl);
+	float sun_limb = smoothstep(-0.15, 0.40, ndotl);
+	float terminator = smoothstep(-0.20, 0.06, ndotl) * (1.0 - smoothstep(0.06, 0.40, ndotl));
+
+	vec3 night_tint = surf * vec3(0.05, 0.08, 0.17);
+	vec3 lit_surf = mix(night_tint, surf * 0.96, diffuse);
+
+	// Soft Rayleigh blue/cyan atmospheric limb scattering strongest on sunlit horizon
+	float ndotv = clamp(dot(vn, v), 0.0, 1.0);
+	float one_minus_ndotv = max(1.0 - ndotv, 0.0001);
+	float fresnel_tight = pow(one_minus_ndotv, 3.0);
+	float fresnel_wide = pow(one_minus_ndotv, 1.75);
+	vec3 rayleigh_col = mix(vec3(0.18, 0.48, 0.88), vec3(0.42, 0.76, 1.0), fresnel_tight);
+	vec3 term_amber = vec3(0.84, 0.42, 0.18) * terminator * fresnel_wide * 0.24;
+	vec3 night_rim = vec3(0.02, 0.04, 0.09) * fresnel_tight * (1.0 - sun_limb);
+
+	vec3 atmo = (rayleigh_col * (fresnel_tight * 0.58 + fresnel_wide * 0.12) + term_amber) * sun_limb + night_rim;
+	ALBEDO = lit_surf + atmo;
 }
 """
 	var planet_mat: ShaderMaterial = ShaderMaterial.new()
 	planet_mat.shader = planet_shader
-	planet_mat.set_shader_parameter("sun_dir", SUN_DIRECTION.normalized())
+	planet_mat.set_shader_parameter("sun_dir", Vector3(0.62, 0.48, 0.62).normalized())
+	if gas_giant_tex != null:
+		planet_mat.set_shader_parameter("albedo_tex", gas_giant_tex)
 
 	var planet_mesh: SphereMesh = SphereMesh.new()
-	planet_mesh.radius = 360.0
-	planet_mesh.height = 720.0
-	planet_mesh.radial_segments = 48
-	planet_mesh.rings = 32
+	planet_mesh.radius = planet_radius
+	planet_mesh.height = planet_radius * 2.0
+	planet_mesh.radial_segments = 64
+	planet_mesh.rings = 48
 
 	var planet_mi: MeshInstance3D = MeshInstance3D.new()
+	planet_mi.name = "GasGiantSphere"
 	planet_mi.mesh = planet_mesh
 	planet_mi.material_override = planet_mat
+	planet_mi.rotation_degrees = Vector3(14.0, -25.0, 16.0)
 	planet_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	planet_root.add_child(planet_mi)
 
-	# Planetary ring annulus
-	var ring_mesh: ArrayMesh = _create_ring_mesh(455.0, 820.0, 72)
+	# Planetary ring annulus (96 segments) with crisp icy/dusty ringlets, Cassini division, & planet shadow
+	var ring_mesh: ArrayMesh = _create_ring_mesh(505.0, 920.0, 96)
 	var ring_shader: Shader = Shader.new()
 	ring_shader.code = """
 shader_type spatial;
-render_mode cull_disabled, depth_draw_never;
+render_mode cull_disabled, depth_draw_never, unshaded;
+
+uniform vec3 planet_center = vec3(1650.0, 520.0, -2100.0);
+uniform float planet_radius = 400.0;
+uniform vec3 sun_dir = vec3(0.54, 0.36, -0.76);
+
+varying vec3 world_pos;
+
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
 
 void fragment() {
 	float r = clamp(UV.y, 0.0, 1.0);
-	float bands = 0.55 + 0.45 * sin(r * 42.0) * cos(r * 17.0);
-	float cassini = 1.0 - smoothstep(0.56, 0.60, r) * (1.0 - smoothstep(0.63, 0.67, r));
-	float edge = smoothstep(0.0, 0.08, r) * (1.0 - smoothstep(0.88, 1.0, r));
-	vec3 col = mix(vec3(0.45, 0.42, 0.36), vec3(0.72, 0.66, 0.55), bands);
-	ALBEDO = col;
-	ROUGHNESS = 0.92;
-	ALPHA = clamp(edge * cassini * (0.28 + 0.48 * bands), 0.0, 0.85);
+
+	// Multi-frequency icy & dusty ringlets
+	float macro_band = 0.55 + 0.45 * sin(r * 28.0 + 0.6);
+	float fine_ringlets = 0.5 + 0.5 * sin(r * 135.0) * cos(r * 61.0 + 1.1);
+	float micro_dust = 0.5 + 0.5 * sin(r * 290.0);
+	float density = clamp(macro_band * 0.58 + fine_ringlets * 0.30 + micro_dust * 0.12, 0.0, 1.0);
+
+	// Iconic Cassini division & delicate outer Encke gap
+	float cassini = 1.0 - smoothstep(0.55, 0.585, r) * (1.0 - smoothstep(0.625, 0.66, r)) * 0.94;
+	float encke = 1.0 - smoothstep(0.825, 0.836, r) * (1.0 - smoothstep(0.844, 0.856, r)) * 0.82;
+	float inner_c_ring = mix(0.32, 1.0, smoothstep(0.06, 0.24, r));
+	float edge = smoothstep(0.0, 0.06, r) * (1.0 - smoothstep(0.90, 1.0, r));
+
+	// Analytical planet-sphere shadow cast cleanly across the rings opposite sun_dir
+	vec3 rel = world_pos - planet_center;
+	vec3 s_dir = normalize(sun_dir);
+	float proj = dot(rel, s_dir);
+	float d_axis = length(rel - s_dir * proj);
+	float behind_planet = step(proj, 0.0);
+	float lit_cyl = smoothstep(planet_radius * 0.96, planet_radius * 1.045, d_axis);
+	float planet_shadow = mix(1.0, lit_cyl, behind_planet);
+
+	// Warm dusty amber-ochre inner bands transitioning to cool icy pearl outer ringlets
+	vec3 dusty_col = vec3(0.46, 0.39, 0.32);
+	vec3 cream_col = vec3(0.76, 0.70, 0.60);
+	vec3 icy_col = vec3(0.78, 0.84, 0.90);
+	vec3 base_col = mix(dusty_col, cream_col, density);
+	base_col = mix(base_col, icy_col, smoothstep(0.42, 0.88, r) * 0.42 * fine_ringlets);
+
+	vec3 shadowed_col = mix(vec3(0.025, 0.038, 0.075), base_col * 0.92, planet_shadow);
+	ALBEDO = shadowed_col;
+	ALPHA = clamp(edge * inner_c_ring * cassini * encke * (0.24 + 0.58 * density), 0.0, 0.88);
 }
 """
 	var ring_mat: ShaderMaterial = ShaderMaterial.new()
 	ring_mat.shader = ring_shader
+	ring_mat.set_shader_parameter("planet_center", planet_root.position)
+	ring_mat.set_shader_parameter("planet_radius", planet_radius)
+	ring_mat.set_shader_parameter("sun_dir", SUN_DIRECTION.normalized())
 
 	var ring_mi: MeshInstance3D = MeshInstance3D.new()
+	ring_mi.name = "PlanetaryRings"
 	ring_mi.mesh = ring_mesh
 	ring_mi.material_override = ring_mat
 	ring_mi.rotation_degrees = Vector3(24.0, -14.0, 18.0)
 	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	planet_root.add_child(ring_mi)
 
-	# Companion rocky moon
-	var moon_mesh: SphereMesh = SphereMesh.new()
-	moon_mesh.radius = 68.0
-	moon_mesh.height = 136.0
-	moon_mesh.radial_segments = 28
-	moon_mesh.rings = 18
-
-	var moon_mat: StandardMaterial3D = StandardMaterial3D.new()
-	moon_mat.albedo_color = Color(0.44, 0.45, 0.48)
-	moon_mat.roughness = 0.94
-	moon_mat.metallic = 0.05
+	# Companion cratered rocky moon using smooth lunar-slate rock material (zero distant specular aliasing)
+	var moon_mesh: ArrayMesh = _create_lunar_moon_mesh(107, 1.0)
+	var moon_mat: Material = _create_asteroid_material(Color(0.88, 0.90, 0.95), 1.15, 0.06, 0.0, 0.02)
 
 	var moon_mi: MeshInstance3D = MeshInstance3D.new()
+	moon_mi.name = "CompanionRockyMoon"
 	moon_mi.mesh = moon_mesh
 	moon_mi.material_override = moon_mat
-	moon_mi.position = Vector3(-430.0, 130.0, 320.0)
+	moon_mi.position = Vector3(-480.0, 145.0, 340.0)
+	moon_mi.scale = Vector3.ONE * 74.0
 	moon_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	planet_root.add_child(moon_mi)
+
+
+func _create_asteroid_material(
+	tint: Color,
+	triplanar_scale: float,
+	bump_strength: float,
+	min_metallic: float = 0.06,
+	max_metallic: float = 0.28
+) -> Material:
+	if _asteroid_shader != null and _asteroid_rock_tex != null:
+		var smat: ShaderMaterial = ShaderMaterial.new()
+		smat.shader = _asteroid_shader
+		smat.set_shader_parameter("rock_tex", _asteroid_rock_tex)
+		smat.set_shader_parameter("tint_color", tint)
+		smat.set_shader_parameter("triplanar_scale", triplanar_scale)
+		smat.set_shader_parameter("bump_strength", bump_strength)
+		smat.set_shader_parameter("min_metallic", min_metallic)
+		smat.set_shader_parameter("max_metallic", max_metallic)
+		return smat
+
+	var fallback: StandardMaterial3D = StandardMaterial3D.new()
+	fallback.albedo_color = Color(0.24, 0.23, 0.22) * tint
+	fallback.roughness = 0.92
+	fallback.metallic = 0.10
+	return fallback
 
 
 func _create_ring_mesh(inner_r: float, outer_r: float, segments: int) -> ArrayMesh:
@@ -556,126 +765,392 @@ func _setup_asteroid_belt() -> void:
 	belt_root.name = "AsteroidBelt"
 	add_child(belt_root)
 
+	# 6 distinct sculpted cratered asteroid variants (~1,700 smooth-shaded triangles each)
 	var variants: Array[ArrayMesh] = [
-		_create_faceted_asteroid_mesh(11, 1.0),
-		_create_faceted_asteroid_mesh(23, 1.0),
-		_create_faceted_asteroid_mesh(37, 1.0),
-		_create_faceted_asteroid_mesh(53, 1.0),
+		_create_detailed_asteroid_mesh(11, 1.0),
+		_create_detailed_asteroid_mesh(23, 1.0),
+		_create_detailed_asteroid_mesh(37, 1.0),
+		_create_detailed_asteroid_mesh(53, 1.0),
+		_create_detailed_asteroid_mesh(71, 1.0),
+		_create_detailed_asteroid_mesh(89, 1.0),
 	]
 
-	var rock_mats: Array[StandardMaterial3D] = []
-	var rock_colors: Array[Color] = [
-		Color(0.22, 0.21, 0.20),
-		Color(0.18, 0.19, 0.22),
-		Color(0.26, 0.23, 0.19),
+	var rock_tints: Array[Color] = [
+		Color(0.86, 0.84, 0.81),  # Dark carbonaceous basalt
+		Color(0.76, 0.80, 0.87),  # Cold iron-nickel slate
+		Color(0.92, 0.84, 0.75),  # Warm silicate ochre-grey
+		Color(0.70, 0.69, 0.72),  # Deep volcanic charcoal
 	]
-	for rc: Color in rock_colors:
-		var m: StandardMaterial3D = StandardMaterial3D.new()
-		m.albedo_color = rc
-		m.roughness = 0.93
-		m.metallic = 0.08
-		rock_mats.append(m)
 
+	var hero_mats: Array[Material] = []
+	var mid_mats: Array[Material] = []
+	var small_mats: Array[Material] = []
+	for rc: Color in rock_tints:
+		hero_mats.append(_create_asteroid_material(rc, 2.2, 0.48))
+		mid_mats.append(_create_asteroid_material(rc, 1.15, 0.44))
+		small_mats.append(_create_asteroid_material(rc, 0.68, 0.38))
+
+	var placed_centers: Array[Vector3] = []
+	var placed_radii: Array[float] = []
+
+	# 4 Dramatic Hero Mega-Asteroids (radius 38..62m) flanking mid-distance left, right, below
+	var hero_positions: Array[Vector3] = [
+		Vector3(-235.0, -34.0, -295.0),
+		Vector3(268.0, 26.0, -342.0),
+		Vector3(42.0, -188.0, -412.0),
+		Vector3(-342.0, 148.0, -562.0),
+	]
+	var hero_radii: Array[float] = [54.0, 58.0, 48.0, 44.0]
+	var hero_variants: Array[int] = [0, 2, 4, 1]
+	var hero_mat_indices: Array[int] = [0, 2, 1, 3]
+
+	for h_idx: int in range(hero_positions.size()):
+		var h_pos: Vector3 = hero_positions[h_idx]
+		var h_rad: float = hero_radii[h_idx]
+		_spawn_asteroid(
+			belt_root,
+			variants[hero_variants[h_idx] % variants.size()],
+			hero_mats[hero_mat_indices[h_idx] % hero_mats.size()],
+			h_pos,
+			h_rad,
+			0.028
+		)
+		placed_centers.append(h_pos)
+		placed_radii.append(h_rad)
+
+	# 30 Mid-sized craggy asteroids (10..28m) + 14 smaller tumbling space boulders (4..9m) = 48 total
+	var scatter_idx: int = 0
+	scatter_idx = _scatter_asteroid_tier(
+		belt_root, variants, mid_mats, 30, 10.0, 28.0, 0.14,
+		placed_centers, placed_radii, scatter_idx
+	)
+	_scatter_asteroid_tier(
+		belt_root, variants, small_mats, 14, 4.0, 9.0, 0.24,
+		placed_centers, placed_radii, scatter_idx
+	)
+
+
+func _scatter_asteroid_tier(
+	belt_root: Node3D,
+	variants: Array[ArrayMesh],
+	mats: Array[Material],
+	target_count: int,
+	min_r: float,
+	max_r: float,
+	max_spin: float,
+	placed_centers: Array[Vector3],
+	placed_radii: Array[float],
+	start_idx: int
+) -> int:
+	var scatter_idx: int = start_idx
 	var placed: int = 0
 	var attempts: int = 0
-	while placed < 36 and attempts < 400:
+	while placed < target_count and attempts < 900:
 		attempts += 1
-		var side: float = -1.0 if (placed % 2 == 0) else 1.0
+		var base_r: float = _rng.randf_range(min_r, max_r)
+		var side: float = -1.0 if ((scatter_idx + attempts) % 2 == 0) else 1.0
 		var pos: Vector3 = Vector3(
-			side * _rng.randf_range(115.0, 520.0) + _rng.randf_range(-40.0, 40.0),
-			_rng.randf_range(-170.0, 170.0),
-			_rng.randf_range(-720.0, 120.0)
+			side * _rng.randf_range(120.0, 560.0) + _rng.randf_range(-45.0, 45.0),
+			_rng.randf_range(-190.0, 185.0),
+			_rng.randf_range(-780.0, 140.0)
 		)
 
-		# Guarantee clear player launch corridor (0,0,0) -> (0,0,-220)
+		# Guarantee clear player launch corridor (0,0,0) -> (0,0,-220) within 105m + boulder radius
 		var closest_z: float = clampf(pos.z, -220.0, 0.0)
 		var dist_to_corridor: float = pos.distance_to(Vector3(0.0, 0.0, closest_z))
-		if dist_to_corridor < 105.0:
+		if dist_to_corridor < 105.0 + base_r:
 			continue
 
-		# Keep clear of the Star Destroyer hull
-		if pos.distance_to(STAR_DESTROYER_POS) < 230.0:
+		# Keep 240m + boulder radius clear of the Star Destroyer hull
+		if pos.distance_to(STAR_DESTROYER_POS) < 240.0 + base_r:
 			continue
 
-		var rock_mi: MeshInstance3D = MeshInstance3D.new()
-		rock_mi.mesh = variants[placed % variants.size()]
-		rock_mi.material_override = rock_mats[placed % rock_mats.size()]
-		rock_mi.position = pos
-		var base_s: float = _rng.randf_range(6.5, 28.0)
-		rock_mi.scale = Vector3(
-			base_s * _rng.randf_range(0.75, 1.35),
-			base_s * _rng.randf_range(0.65, 1.25),
-			base_s * _rng.randf_range(0.75, 1.35)
-		)
-		rock_mi.rotation = Vector3(
-			_rng.randf_range(0.0, TAU),
-			_rng.randf_range(0.0, TAU),
-			_rng.randf_range(0.0, TAU)
-		)
-		belt_root.add_child(rock_mi)
+		# Avoid overlapping previously placed asteroids
+		var overlaps: bool = false
+		for j: int in range(placed_centers.size()):
+			var min_sep: float = (base_r + placed_radii[j]) * 1.45 + 14.0
+			if pos.distance_squared_to(placed_centers[j]) < min_sep * min_sep:
+				overlaps = true
+				break
+		if overlaps:
+			continue
 
-		var rec: AsteroidRecord = AsteroidRecord.new()
-		rec.node = rock_mi
-		rec.angular_vel = Vector3(
-			_rng.randf_range(-0.14, 0.14),
-			_rng.randf_range(-0.18, 0.18),
-			_rng.randf_range(-0.12, 0.12)
+		_spawn_asteroid(
+			belt_root,
+			variants[scatter_idx % variants.size()],
+			mats[scatter_idx % mats.size()],
+			pos,
+			base_r,
+			max_spin
 		)
-		_asteroids.append(rec)
+		placed_centers.append(pos)
+		placed_radii.append(base_r)
 		placed += 1
+		scatter_idx += 1
+	return scatter_idx
 
 
-func _create_faceted_asteroid_mesh(seed_val: int, radius: float) -> ArrayMesh:
+func _spawn_asteroid(
+	parent: Node3D,
+	mesh: ArrayMesh,
+	mat: Material,
+	pos: Vector3,
+	base_radius: float,
+	max_spin: float
+) -> void:
+	var rock_mi: MeshInstance3D = MeshInstance3D.new()
+	rock_mi.mesh = mesh
+	rock_mi.material_override = mat
+	rock_mi.position = pos
+	rock_mi.scale = Vector3(
+		base_radius * _rng.randf_range(0.84, 1.22),
+		base_radius * _rng.randf_range(0.76, 1.16),
+		base_radius * _rng.randf_range(0.84, 1.22)
+	)
+	rock_mi.rotation = Vector3(
+		_rng.randf_range(0.0, TAU),
+		_rng.randf_range(0.0, TAU),
+		_rng.randf_range(0.0, TAU)
+	)
+	parent.add_child(rock_mi)
+
+	var rec: AsteroidRecord = AsteroidRecord.new()
+	rec.node = rock_mi
+	rec.angular_vel = Vector3(
+		_rng.randf_range(-max_spin, max_spin),
+		_rng.randf_range(-max_spin * 1.15, max_spin * 1.15),
+		_rng.randf_range(-max_spin * 0.85, max_spin * 0.85)
+	)
+	_asteroids.append(rec)
+
+
+func _create_detailed_asteroid_mesh(seed_val: int, radius: float) -> ArrayMesh:
 	var local_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	local_rng.seed = seed_val
 
 	var base_sphere: SphereMesh = SphereMesh.new()
 	base_sphere.radius = radius
 	base_sphere.height = radius * 2.0
-	base_sphere.radial_segments = 10
-	base_sphere.rings = 6
+	base_sphere.radial_segments = 36
+	base_sphere.rings = 24
 
 	var src_arrays: Array = base_sphere.get_mesh_arrays()
 	var src_verts: PackedVector3Array = src_arrays[Mesh.ARRAY_VERTEX]
 	var src_indices: PackedInt32Array = src_arrays[Mesh.ARRAY_INDEX]
 
-	# Displace vertices deterministically by direction so seams stay welded
+	# Macro asymmetric potato/boulder ellipsoid stretch
+	var stretch: Vector3 = Vector3(
+		local_rng.randf_range(0.78, 1.28),
+		local_rng.randf_range(0.70, 1.14),
+		local_rng.randf_range(0.80, 1.30)
+	)
+	var avg_stretch: float = (stretch.x + stretch.y + stretch.z) / 3.0
+	stretch /= avg_stretch
+
+	# 4 harmonic ellipsoid lobes for organic craggy boulder silhouettes
+	var lobe_dirs: Array[Vector3] = []
+	var lobe_freqs: Array[float] = []
+	var lobe_amps: Array[float] = []
+	var lobe_phases: Array[float] = []
+	for _l: int in range(4):
+		var ld: Vector3 = Vector3(
+			local_rng.randf_range(-1.0, 1.0),
+			local_rng.randf_range(-1.0, 1.0),
+			local_rng.randf_range(-1.0, 1.0)
+		).normalized()
+		lobe_dirs.append(ld)
+		lobe_freqs.append(local_rng.randf_range(1.9, 3.6))
+		lobe_amps.append(local_rng.randf_range(0.06, 0.13))
+		lobe_phases.append(local_rng.randf_range(0.0, TAU))
+
+	# Multi-octave seamless 3D Simplex FBM + Ridged rock fracture noise
+	var macro_noise: FastNoiseLite = FastNoiseLite.new()
+	macro_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	macro_noise.seed = seed_val * 97 + 13
+	macro_noise.frequency = 0.90
+	macro_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
+	macro_noise.fractal_octaves = 3
+	macro_noise.fractal_gain = 0.50
+
+	var ridge_noise: FastNoiseLite = FastNoiseLite.new()
+	ridge_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	ridge_noise.seed = seed_val * 193 + 47
+	ridge_noise.frequency = 1.75
+	ridge_noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	ridge_noise.fractal_octaves = 3
+	ridge_noise.fractal_gain = 0.52
+
+	# 7..10 true 3D bowl-shaped impact craters with raised ejecta rim lips
+	var crater_count: int = local_rng.randi_range(7, 10)
+	var crater_dirs: Array[Vector3] = []
+	var crater_rads: Array[float] = []
+	var crater_depths: Array[float] = []
+	var crater_rims: Array[float] = []
+
+	for _c: int in range(crater_count):
+		var c_dir: Vector3 = Vector3(
+			local_rng.randf_range(-1.0, 1.0),
+			local_rng.randf_range(-1.0, 1.0),
+			local_rng.randf_range(-1.0, 1.0)
+		).normalized()
+		var c_rad: float = local_rng.randf_range(0.18, 0.46)
+		var c_depth: float = clampf(c_rad * local_rng.randf_range(0.30, 0.46), 0.055, 0.19)
+		var c_rim: float = c_depth * local_rng.randf_range(0.24, 0.38)
+		crater_dirs.append(c_dir)
+		crater_rads.append(c_rad)
+		crater_depths.append(c_depth)
+		crater_rims.append(c_rim)
+
 	var disp_verts: PackedVector3Array = PackedVector3Array()
 	disp_verts.resize(src_verts.size())
-	var axis_a: Vector3 = Vector3(local_rng.randf_range(-1.0, 1.0), local_rng.randf_range(-1.0, 1.0), local_rng.randf_range(-1.0, 1.0)).normalized()
-	var axis_b: Vector3 = Vector3(local_rng.randf_range(-1.0, 1.0), local_rng.randf_range(-1.0, 1.0), local_rng.randf_range(-1.0, 1.0)).normalized()
+	var vert_colors: PackedColorArray = PackedColorArray()
+	vert_colors.resize(src_verts.size())
 
 	for i: int in range(src_verts.size()):
-		var v: Vector3 = src_verts[i]
-		var n: Vector3 = v.normalized()
-		var d1: float = sin(n.dot(axis_a) * 5.2 + float(seed_val)) * 0.20
-		var d2: float = cos(n.dot(axis_b) * 8.4 - float(seed_val) * 0.7) * 0.14
-		var d3: float = sin((n.x * 6.0 + n.y * 7.0 - n.z * 5.0)) * 0.10
-		disp_verts[i] = v * (1.0 + d1 + d2 + d3)
+		var n: Vector3 = src_verts[i].normalized()
 
-	# Build flat-faceted triangles for sharp space-rock lighting
-	var out_verts: PackedVector3Array = PackedVector3Array()
-	var out_norms: PackedVector3Array = PackedVector3Array()
-	for t: int in range(0, src_indices.size(), 3):
-		var a: Vector3 = disp_verts[src_indices[t]]
-		var b: Vector3 = disp_verts[src_indices[t + 1]]
-		var c: Vector3 = disp_verts[src_indices[t + 2]]
-		# Godot CW front-face outward normal is (c - a) x (b - a)
-		var raw_cross: Vector3 = (c - a).cross(b - a)
-		if raw_cross.length_squared() < 0.000001:
+		var lobe_disp: float = 0.0
+		for l_idx: int in range(4):
+			lobe_disp += sin(n.dot(lobe_dirs[l_idx]) * lobe_freqs[l_idx] + lobe_phases[l_idx]) * lobe_amps[l_idx]
+
+		var fbm_val: float = macro_noise.get_noise_3dv(n) * 0.16
+		var ridge_val: float = (ridge_noise.get_noise_3dv(n) - 0.35) * 0.11
+
+		var crater_disp: float = 0.0
+		var cavity_ao: float = 1.0 - clampf(-fbm_val * 0.85, 0.0, 0.16)
+		var ridge_wear: float = clampf((ridge_val + 0.04) * 4.5, 0.0, 0.60)
+
+		for c_idx: int in range(crater_count):
+			var ang: float = acos(clampf(n.dot(crater_dirs[c_idx]), -1.0, 1.0))
+			var c_rad: float = crater_rads[c_idx]
+			var t: float = ang / c_rad
+			if t < 1.65:
+				var c_depth: float = crater_depths[c_idx]
+				var c_rim: float = crater_rims[c_idx]
+				if t < 1.0:
+					var bowl_factor: float = pow(maxf(1.0 - t * t, 0.0), 1.25)
+					crater_disp -= c_depth * bowl_factor
+					cavity_ao -= bowl_factor * clampf(c_depth * 2.35, 0.12, 0.38)
+				var rim_bell: float = exp(-pow((t - 0.98) / 0.20, 2.0))
+				crater_disp += c_rim * rim_bell
+				ridge_wear = maxf(ridge_wear, rim_bell * 0.78)
+
+		var radial_scale: float = clampf(1.0 + lobe_disp + fbm_val + ridge_val + crater_disp, 0.54, 1.46)
+		var sculpted: Vector3 = n * (radius * radial_scale)
+		disp_verts[i] = Vector3(sculpted.x * stretch.x, sculpted.y * stretch.y, sculpted.z * stretch.z)
+		vert_colors[i] = Color(clampf(cavity_ao, 0.55, 1.0), clampf(ridge_wear, 0.0, 1.0), 0.0, 1.0)
+
+	return _build_smooth_welded_mesh(disp_verts, vert_colors, src_indices)
+
+
+func _create_lunar_moon_mesh(seed_val: int, radius: float) -> ArrayMesh:
+	var local_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	local_rng.seed = seed_val
+
+	var base_sphere: SphereMesh = SphereMesh.new()
+	base_sphere.radius = radius
+	base_sphere.height = radius * 2.0
+	base_sphere.radial_segments = 36
+	base_sphere.rings = 24
+
+	var src_arrays: Array = base_sphere.get_mesh_arrays()
+	var src_verts: PackedVector3Array = src_arrays[Mesh.ARRAY_VERTEX]
+	var src_indices: PackedInt32Array = src_arrays[Mesh.ARRAY_INDEX]
+
+	var crater_count: int = 12
+	var crater_dirs: Array[Vector3] = []
+	var crater_rads: Array[float] = []
+	var crater_depths: Array[float] = []
+	for _c: int in range(crater_count):
+		crater_dirs.append(Vector3(
+			local_rng.randf_range(-1.0, 1.0),
+			local_rng.randf_range(-1.0, 1.0),
+			local_rng.randf_range(-1.0, 1.0)
+		).normalized())
+		var cr: float = local_rng.randf_range(0.14, 0.34)
+		crater_rads.append(cr)
+		crater_depths.append(cr * local_rng.randf_range(0.11, 0.18))
+
+	var disp_verts: PackedVector3Array = PackedVector3Array()
+	disp_verts.resize(src_verts.size())
+	var vert_colors: PackedColorArray = PackedColorArray()
+	vert_colors.resize(src_verts.size())
+
+	for i: int in range(src_verts.size()):
+		var n: Vector3 = src_verts[i].normalized()
+		var disp: float = 0.0
+		var cavity_ao: float = 1.0
+		var ridge_wear: float = 0.0
+		for c_idx: int in range(crater_count):
+			var ang: float = acos(clampf(n.dot(crater_dirs[c_idx]), -1.0, 1.0))
+			var t: float = ang / crater_rads[c_idx]
+			if t < 1.6:
+				var cd: float = crater_depths[c_idx]
+				if t < 1.0:
+					var bowl: float = pow(maxf(1.0 - t * t, 0.0), 1.25)
+					disp -= cd * bowl
+					cavity_ao -= bowl * 0.28
+				var rim: float = exp(-pow((t - 0.98) / 0.19, 2.0))
+				disp += cd * 0.32 * rim
+				ridge_wear = maxf(ridge_wear, rim * 0.55)
+		disp_verts[i] = n * (radius * (1.0 + disp))
+		vert_colors[i] = Color(clampf(cavity_ao, 0.58, 1.0), clampf(ridge_wear, 0.0, 1.0), 0.0, 1.0)
+
+	return _build_smooth_welded_mesh(disp_verts, vert_colors, src_indices)
+
+
+func _build_smooth_welded_mesh(
+	verts: PackedVector3Array,
+	colors: PackedColorArray,
+	indices: PackedInt32Array
+) -> ArrayMesh:
+	# Weld shared seam & pole vertices by quantized position so smooth normals are 100% seamless
+	var key_to_weld: Dictionary = {}
+	var vert_to_weld: PackedInt32Array = PackedInt32Array()
+	vert_to_weld.resize(verts.size())
+	var weld_normals: Array[Vector3] = []
+
+	for i: int in range(verts.size()):
+		var v: Vector3 = verts[i]
+		var key: Vector3i = Vector3i(roundi(v.x * 5000.0), roundi(v.y * 5000.0), roundi(v.z * 5000.0))
+		if key_to_weld.has(key):
+			vert_to_weld[i] = int(key_to_weld[key])
+		else:
+			var w_id: int = weld_normals.size()
+			key_to_weld[key] = w_id
+			vert_to_weld[i] = w_id
+			weld_normals.append(Vector3.ZERO)
+
+	# Accumulate area-weighted smooth face normals (Godot CW outward normal = (c - a) x (b - a))
+	for t: int in range(0, indices.size(), 3):
+		var ia: int = indices[t]
+		var ib: int = indices[t + 1]
+		var ic: int = indices[t + 2]
+		var a: Vector3 = verts[ia]
+		var b: Vector3 = verts[ib]
+		var c: Vector3 = verts[ic]
+		var area_normal: Vector3 = (c - a).cross(b - a)
+		if area_normal.length_squared() < 0.000000001:
 			continue
-		var face_n: Vector3 = raw_cross.normalized()
-		out_verts.append(a)
-		out_verts.append(b)
-		out_verts.append(c)
-		out_norms.append(face_n)
-		out_norms.append(face_n)
-		out_norms.append(face_n)
+		var wa: int = vert_to_weld[ia]
+		var wb: int = vert_to_weld[ib]
+		var wc: int = vert_to_weld[ic]
+		weld_normals[wa] += area_normal
+		weld_normals[wb] += area_normal
+		weld_normals[wc] += area_normal
+
+	var smooth_norms: PackedVector3Array = PackedVector3Array()
+	smooth_norms.resize(verts.size())
+	for i: int in range(verts.size()):
+		var wn: Vector3 = weld_normals[vert_to_weld[i]]
+		smooth_norms[i] = wn.normalized() if wn.length_squared() > 0.0000001 else verts[i].normalized()
 
 	var arrays: Array = []
 	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = out_verts
-	arrays[Mesh.ARRAY_NORMAL] = out_norms
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = smooth_norms
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = indices
 
 	var mesh: ArrayMesh = ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -815,6 +1290,10 @@ func get_star_destroyer_position() -> Vector3:
 
 func update_environment(delta: float, ship_pos: Vector3, ship_vel: Vector3, is_boosting: bool) -> void:
 	_elapsed += delta
+
+	# Keep distant nebula dome anchored at ship_pos so it stays infinitely far like a skybox
+	if _nebula_root != null:
+		_nebula_root.global_position = ship_pos
 
 	# Gentle Star Destroyer ion engine pulse & bridge beacon blink
 	var engine_pulse: float = 5.1 + 0.45 * sin(_elapsed * 5.2) + 0.20 * sin(_elapsed * 11.7)

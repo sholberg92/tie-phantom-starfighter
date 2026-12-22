@@ -18,6 +18,27 @@ float hash21(vec2 p) {
 	return fract(p.x * p.y);
 }
 
+float value_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float triplanar_micro_grain(vec3 pos, vec3 nrm, float scale) {
+	vec3 a = abs(nrm);
+	vec3 w = a * a;
+	w /= max(w.x + w.y + w.z, 0.0001);
+	float gx = value_noise(pos.zy * scale);
+	float gy = value_noise(pos.xz * scale);
+	float gz = value_noise(pos.xy * scale);
+	return gx * w.x + gy * w.y + gz * w.z;
+}
+
 vec2 hex_lattice(vec2 p) {
 	vec2 r = vec2(1.0, 1.7320508);
 	vec2 h = vec2(0.5, 0.8660254);
@@ -82,6 +103,17 @@ void fragment() {
 	float scan_band = smoothstep(0.84, 0.99, sin(local_pos.y * 6.5 - cloak_time * 3.2 + local_pos.x * 2.0));
 	float ripple_ring = smoothstep(0.75, 0.98, sin(length(local_pos.xy) * 14.0 - cloak_time * 4.6));
 
+	// Extreme-edge armored canopy bevel & microscopic specular frosting (strictly 0.0 across center sightline).
+	float front_pane_mask = 1.0 - smoothstep(-1.24, -1.05, local_pos.z);
+	float front_rim = smoothstep(0.56, 0.75, length(local_pos.xy)) * front_pane_mask;
+	float side_rim = smoothstep(0.42, 0.88, fresnel) * (1.0 - front_pane_mask);
+	float edge_zone = clamp(max(front_rim, side_rim), 0.0, 1.0);
+	// Subtle specular bevel reflection right along pane boundaries & grazing rims.
+	float bevel_sheen = smoothstep(0.64, 0.76, length(local_pos.xy)) * front_pane_mask + edge_glint * 0.85;
+	float micro_grain = triplanar_micro_grain(local_pos, sn, 46.0) * 0.65
+		+ triplanar_micro_grain(local_pos * vec3(1.8, 0.55, 1.8), sn, 92.0) * 0.35;
+	float edge_frost = edge_zone * smoothstep(0.32, 0.85, micro_grain);
+
 	vec3 stygium_cyan = vec3(0.22, 2.6, 4.8);
 	vec3 stygium_violet = vec3(1.5, 0.38, 3.6);
 
@@ -97,14 +129,15 @@ void fragment() {
 		+ vec3(0.55, 0.25, 1.25) * ripple_ring * 0.22 * fresnel) * phase;
 	vec3 ext_emission = ext_wave_em + ext_cloak_em;
 
-	// 1st-person (COCKPIT): crystal-clear armored canopy glass with edge glint + electric Stygium hex/scanline ripples.
-	vec3 int_albedo = vec3(0.07, 0.14, 0.22);
-	float int_alpha_clear = mix(0.075, 0.23, fresnel);
+	// 1st-person (COCKPIT): optical crystal-clear center (~0.058 alpha), subtle armored bevel + edge micro-frost.
+	vec3 int_albedo = mix(vec3(0.06, 0.12, 0.20), vec3(0.22, 0.30, 0.40), edge_frost * 0.65);
+	float int_alpha_clear = mix(0.058, 0.21, fresnel) + edge_frost * 0.042;
 	float int_cloak_shimmer_alpha = (0.04 + 0.12 * fresnel + 0.08 * hex_line * (0.35 + 0.65 * fresnel) + 0.05 * scan_band) * phase;
-	float int_alpha = mix(int_alpha_clear, 0.065 + int_cloak_shimmer_alpha, phase) + wave_band * 0.30;
+	float int_alpha = mix(int_alpha_clear, 0.060 + int_cloak_shimmer_alpha, phase) + wave_band * 0.30;
 
-	// Subtle cool armored-glass edge sheen even when uncloaked so panes remain tangible.
-	vec3 int_base_glint = vec3(0.14, 0.26, 0.38) * edge_glint * (1.0 - phase * 0.5) * 0.55;
+	// Subtle cool armored-glass edge bevel sheen & frosted-rim catchlight (center remains 100% clear).
+	vec3 int_base_glint = (vec3(0.15, 0.27, 0.40) * bevel_sheen * 0.42
+		+ vec3(0.18, 0.25, 0.34) * edge_frost * 0.16) * (1.0 - phase * 0.55);
 	vec3 int_wave_em = (stygium_cyan * (wave_core * 0.75 + wave_band * (0.22 + 0.85 * hex_line))
 		+ stygium_violet * violet_band * (0.32 + 0.70 * hex_line)) * 0.72;
 	vec3 int_cloak_em = (
@@ -115,12 +148,12 @@ void fragment() {
 	vec3 int_emission = int_base_glint + int_wave_em + int_cloak_em;
 
 	// Subtle Imperial green laser cannon flash reflection across the canopy glass.
-	vec3 laser_glint = vec3(0.25, 1.35, 0.32) * fire_flash * (0.10 + 0.45 * fresnel) * mix(0.65, 1.0, cockpit_mode);
+	vec3 laser_glint = vec3(0.25, 1.35, 0.32) * fire_flash * (0.10 + 0.45 * fresnel + edge_frost * 0.20) * mix(0.65, 1.0, cockpit_mode);
 
 	ALBEDO = mix(ext_albedo, int_albedo, cockpit_mode) * (1.0 - phase * 0.85);
-	METALLIC = mix(0.18, 0.06, cockpit_mode) * (1.0 - phase * 0.8);
-	ROUGHNESS = mix(0.06, 0.09, cockpit_mode);
-	SPECULAR = mix(0.92, 0.68, cockpit_mode);
+	METALLIC = mix(0.18, 0.06 + bevel_sheen * 0.05, cockpit_mode) * (1.0 - phase * 0.8);
+	ROUGHNESS = mix(0.06, 0.08 + edge_frost * 0.16, cockpit_mode);
+	SPECULAR = mix(0.92, 0.70 + bevel_sheen * 0.18, cockpit_mode);
 	EMISSION = mix(ext_emission, int_emission, cockpit_mode) + laser_glint;
 	ALPHA = clamp(mix(ext_alpha, int_alpha, cockpit_mode), 0.02, 0.96);
 }
