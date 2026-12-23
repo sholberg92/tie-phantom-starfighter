@@ -10,7 +10,7 @@ extends Node3D
 ##   - ORBIT: Showcase orbit camera with slow auto-orbit, mouse drag, and scroll zoom.
 
 const BASE_FOV: float = 72.0
-const COCKPIT_BOOST_FOV: float = 84.0
+const COCKPIT_BOOST_FOV: float = 92.0
 const CHASE_BOOST_FOV: float = 82.0
 const CAMERA_NEAR: float = 0.05
 const CAMERA_FAR: float = 9000.0
@@ -21,6 +21,8 @@ const COCKPIT_MAX_VERTICAL_SHIFT: float = 0.012
 const COCKPIT_LOOK_YAW_MAX: float = 0.018
 const COCKPIT_LOOK_PITCH_MAX: float = 0.012
 const COCKPIT_LOOK_ROLL_MAX: float = 0.020
+const COCKPIT_PARKED_YAW_MAX: float = 22.0 * PI / 180.0
+const COCKPIT_PARKED_PITCH_MAX: float = 12.0 * PI / 180.0
 
 const CHASE_BASE_OFFSET: Vector3 = Vector3(0.0, 3.3, 14.8)
 const CHASE_BOOST_Z: float = 17.6
@@ -71,7 +73,7 @@ var _orbit_manual_pause_timer: float = 0.0
 var _shake_trauma: float = 0.0
 var _shake_time: float = 0.0
 var _prev_cloak_amount: float = 0.0
-var _current_fov: float = BASE_FOV
+var _current_fov: float = GameConfig.COCKPIT_BASE_FOV
 
 
 func _init() -> void:
@@ -87,8 +89,9 @@ func setup(ship: Node3D) -> void:
 	_ensure_camera()
 	_head_offset = Vector3.ZERO
 	_head_rot = Vector3.ZERO
-	_current_fov = BASE_FOV
-	_camera.fov = BASE_FOV
+	var init_fov: float = GameConfig.COCKPIT_BASE_FOV if _mode == GameConfig.CameraMode.COCKPIT else BASE_FOV
+	_current_fov = init_fov
+	_camera.fov = init_fov
 	_shake_trauma = 0.0
 	_prev_cloak_amount = 0.0
 	_orbit_mmb_dragging = false
@@ -114,6 +117,11 @@ func get_mode() -> int:
 func get_camera() -> Camera3D:
 	_ensure_camera()
 	return _camera
+
+
+func set_camera_active(enabled: bool) -> void:
+	_ensure_camera()
+	_camera.current = enabled
 
 
 func handle_orbit_input(event: InputEvent) -> void:
@@ -168,6 +176,9 @@ func update_camera(delta: float, flight_state: Dictionary, fire_flash: float, cl
 	var yaw_in: float = float(flight_state.get("yaw_input", 0.0))
 	var roll_in: float = float(flight_state.get("roll_input", 0.0))
 	var barrel_rolling: bool = bool(flight_state.get("barrel_rolling", false))
+	var is_landed: bool = bool(flight_state.get("is_landed", false))
+	var aim_ndc_raw: Variant = flight_state.get("aim_ndc", Vector2.ZERO)
+	var aim_ndc: Vector2 = aim_ndc_raw as Vector2 if aim_ndc_raw is Vector2 else Vector2.ZERO
 
 	# Advance trauma & procedural micro-shake
 	_shake_time += delta
@@ -183,7 +194,7 @@ func update_camera(delta: float, flight_state: Dictionary, fire_flash: float, cl
 
 	match _mode:
 		GameConfig.CameraMode.COCKPIT:
-			_update_cockpit_camera(delta, is_boosting, throttle, pitch_in, yaw_in, roll_in, fire_flash, total_shake)
+			_update_cockpit_camera(delta, is_boosting, throttle, pitch_in, yaw_in, roll_in, fire_flash, total_shake, is_landed, aim_ndc)
 		GameConfig.CameraMode.CHASE:
 			_update_chase_camera(delta, is_boosting, pitch_in, yaw_in, roll_in, barrel_rolling, total_shake)
 		GameConfig.CameraMode.ORBIT:
@@ -195,7 +206,7 @@ func _ensure_camera() -> void:
 		return
 	_camera = Camera3D.new()
 	_camera.name = "MainCamera"
-	_camera.fov = BASE_FOV
+	_camera.fov = GameConfig.COCKPIT_BASE_FOV if _mode == GameConfig.CameraMode.COCKPIT else BASE_FOV
 	_camera.near = CAMERA_NEAR
 	_camera.far = CAMERA_FAR
 	_camera.top_level = true
@@ -212,6 +223,8 @@ func _snap_to_current_mode() -> void:
 		GameConfig.CameraMode.COCKPIT:
 			_head_offset = Vector3.ZERO
 			_head_rot = Vector3.ZERO
+			_current_fov = GameConfig.COCKPIT_BASE_FOV
+			_camera.fov = _current_fov
 			_camera.transform = ship_xform * Transform3D(Basis.IDENTITY, GameConfig.COCKPIT_EYE_LOCAL)
 		GameConfig.CameraMode.CHASE:
 			var ship_basis: Basis = ship_xform.basis.orthonormalized()
@@ -221,11 +234,15 @@ func _snap_to_current_mode() -> void:
 			var look_basis: Basis = _safe_looking_at(look_target - _chase_world_pos, _chase_up, ship_basis)
 			_chase_quat = look_basis.get_rotation_quaternion()
 			_chase_initialized = true
+			_current_fov = BASE_FOV
+			_camera.fov = _current_fov
 			_camera.transform = Transform3D(Basis(_chase_quat), _chase_world_pos)
 		GameConfig.CameraMode.ORBIT:
 			_orbit_yaw = _orbit_target_yaw
 			_orbit_pitch = _orbit_target_pitch
 			_orbit_distance = _orbit_target_distance
+			_current_fov = BASE_FOV
+			_camera.fov = _current_fov
 			var orbit_xform: Transform3D = _compute_orbit_transform()
 			_camera.transform = orbit_xform
 
@@ -238,21 +255,34 @@ func _update_cockpit_camera(
 	yaw_in: float,
 	roll_in: float,
 	fire_flash: float,
-	total_shake: float
+	total_shake: float,
+	is_landed: bool,
+	aim_ndc: Vector2
 ) -> void:
-	# Clamped G-force head inertia in ship local space so it never clips cockpit walls
-	var target_offset := Vector3(
-		clampf(-yaw_in * 0.022 - roll_in * 0.012, -COCKPIT_MAX_LATERAL_SHIFT, COCKPIT_MAX_LATERAL_SHIFT),
-		clampf(-pitch_in * 0.018, -COCKPIT_MAX_VERTICAL_SHIFT, COCKPIT_MAX_VERTICAL_SHIFT),
-		(COCKPIT_BOOST_PULLBACK if is_boosting else 0.0) + clampf(fire_flash, 0.0, 1.0) * 0.014
-	)
+	var target_offset: Vector3 = Vector3.ZERO
+	var target_rot: Vector3 = Vector3.ZERO
 
-	# Subtle intuitive look-into-turn head rotation
-	var target_rot := Vector3(
-		clampf(pitch_in * COCKPIT_LOOK_PITCH_MAX, -COCKPIT_LOOK_PITCH_MAX, COCKPIT_LOOK_PITCH_MAX),
-		clampf(-yaw_in * COCKPIT_LOOK_YAW_MAX, -COCKPIT_LOOK_YAW_MAX, COCKPIT_LOOK_YAW_MAX),
-		clampf(-roll_in * COCKPIT_LOOK_ROLL_MAX, -COCKPIT_LOOK_ROLL_MAX, COCKPIT_LOOK_ROLL_MAX)
-	)
+	if is_landed:
+		# Free seated head-look inside the parked cockpit (±22 deg yaw, ±12 deg pitch)
+		target_rot = Vector3(
+			clampf(-aim_ndc.y, -1.0, 1.0) * COCKPIT_PARKED_PITCH_MAX,
+			clampf(-aim_ndc.x, -1.0, 1.0) * COCKPIT_PARKED_YAW_MAX,
+			0.0
+		)
+	else:
+		# Clamped G-force head inertia in ship local space so it never clips cockpit walls
+		target_offset = Vector3(
+			clampf(-yaw_in * 0.022 - roll_in * 0.012, -COCKPIT_MAX_LATERAL_SHIFT, COCKPIT_MAX_LATERAL_SHIFT),
+			clampf(-pitch_in * 0.018, -COCKPIT_MAX_VERTICAL_SHIFT, COCKPIT_MAX_VERTICAL_SHIFT),
+			(COCKPIT_BOOST_PULLBACK if is_boosting else 0.0) + clampf(fire_flash, 0.0, 1.0) * 0.014
+		)
+
+		# Subtle intuitive look-into-turn head rotation
+		target_rot = Vector3(
+			clampf(pitch_in * COCKPIT_LOOK_PITCH_MAX, -COCKPIT_LOOK_PITCH_MAX, COCKPIT_LOOK_PITCH_MAX),
+			clampf(-yaw_in * COCKPIT_LOOK_YAW_MAX, -COCKPIT_LOOK_YAW_MAX, COCKPIT_LOOK_YAW_MAX),
+			clampf(-roll_in * COCKPIT_LOOK_ROLL_MAX, -COCKPIT_LOOK_ROLL_MAX, COCKPIT_LOOK_ROLL_MAX)
+		)
 
 	var spring_alpha: float = 1.0 - exp(-9.5 * delta)
 	_head_offset = _head_offset.lerp(target_offset, spring_alpha)
@@ -264,12 +294,14 @@ func _update_cockpit_camera(
 	var local_pos: Vector3 = GameConfig.COCKPIT_EYE_LOCAL + _head_offset + shake_pos
 	var local_basis: Basis = Basis.from_euler(_head_rot + shake_rot, EULER_ORDER_YXZ)
 
-	# Anchored directly to ship transform (no world lag) for zero clipping at 195 m/s
+	# Anchored directly to ship transform (no world lag) for zero clipping at 205 m/s
 	var world_xform: Transform3D = _ship.global_transform * Transform3D(local_basis, local_pos)
 	world_xform.basis = world_xform.basis.orthonormalized()
 	_camera.transform = world_xform
 
-	var target_fov: float = COCKPIT_BOOST_FOV if is_boosting else (BASE_FOV + clampf(throttle - 0.42, -0.5, 0.6) * 3.0)
+	var target_fov: float = GameConfig.COCKPIT_BASE_FOV
+	if not is_landed:
+		target_fov = COCKPIT_BOOST_FOV if is_boosting else (GameConfig.COCKPIT_BASE_FOV + clampf(throttle - 0.42, -0.5, 0.6) * 3.0)
 	_current_fov = lerpf(_current_fov, target_fov, 1.0 - exp(-7.5 * delta))
 	_camera.fov = _current_fov
 

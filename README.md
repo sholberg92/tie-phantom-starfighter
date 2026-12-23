@@ -8,25 +8,27 @@ Download the standalone compiled **`TIE_Phantom.exe`** (Windows x64, single-file
 
 ## Features
 
-- **Imported TIE/ph Phantom & Active Stygium Cloaking VFX** — Front-to-back cyan/violet hexagonal phase wave dissolve, refractive optical stealth silhouette (*Rebel Assault II* homage), and animated cyan hex-ripples across the canopy glass.
-- **Custom 3D Cockpit Interior + Instant 3rd-Person Toggle** — Look directly out through the TIE Phantom's exact octagonal glass panes and canopy struts with 3 live `SubViewport` Imperial MFDs (3D radar shifting to cyan stealth mode, 5-cannon armament schematic, and Stygium crystal harmonic display), animated twin-grip TIE control yoke, throttle lever, spinning Stygium crystal core, and holographic gunsight. Press **`C`** (or **`F5`**) anytime while flying to toggle seamlessly between **1st-Person Cockpit** and **3rd-Person Chase** view, or **`V`** for **Showcase Orbit**.
-- **Accurate Star Wars Green Laser Bolts** — Procedural lathe-revolved elongated teardrop bolts with blinding HDR pure-white inner cores and emerald-green plasma mantles firing with smart convergence from all 5 cannons (3 tri-wing + 2 chin) across 3 fire modes.
-- **Imperial Star Destroyer & Target Dummies Arena** — Dogfight alongside a colossal 65× imported Imperial Star Destroyer against escalating waves of Imperial bullseye training drones, armored target rings, patrolling Rebel-style fighter dummies (whose sensors lose lock when you cloak for **Stygium Ambush** kill bonuses), and heavy orbital defense turrets.
-- **Procedural Star Wars Audio** — Synthesized Twin-Ion-Engine howl (speed/boost/cloak modulated), TIE green laser blasts, Stygium cloak phase-shimmer SFX, target lock chirps, shield hits, and explosions.
+- **Imported TIE/ph Phantom, Realistic Ion Engines & Active Stygium Cloaking** — Custom volumetric Mach shock-diamond & flowing plasma ion thruster exhaust (`ion_thruster.gdshader`), cockpit-visible tri-wing leading-edge armor & wingtip nav strobes, retractable landing skids, ventral boarding elevator hatch, and Stygium hexagonal phase-wave cloaking VFX.
+- **Immersive Diegetic 3D Cockpit + Instant 3rd-Person Toggle** — Look directly out through the TIE Phantom's exact octagonal glass panes and canopy struts with **4 integrated 3D cockpit MFDs** (overhead tactical status strip, dual-mode 3D radar + Precision Pad 01 Landing Alignment Scope, 5-cannon armament & propulsion panel, and Stygium crystal harmonic display), brushed durasteel PBR cowling, backlit Star Wars rocker switch banks, physical landing gear/hatch levers, and zero floating 2D corner HUD clutter in Cockpit View. Press **`C`** (or **`F5`**) anytime to toggle **1st-Person Cockpit ↔ 3rd-Person Chase**, or **`V`** for **Showcase Orbit**.
+- **Imperial Orbital Space Station, Pass-Through Magcon Shield, Landing & On-Foot Boarding** — Fly right through the shimmering *Venator*/*Invisible Hand*-style cyan pass-through hangar containment shield (complete with live pass-through plasma ripples & SFX), deploy landing gear (**`G`**) into precision repulsorlift VTOL mode, touch down with physical Mag-Lock on **Pad 01**, and press **`E`** to ride the TIE Phantom's **ventral elevator exit hatch** down onto the walkable Imperial hangar deck (complete with elevated observation catwalk) and re-board at will!
+- **Accurate Star Wars Green Laser Bolts & High-Fidelity Space Vista** — Procedural elongated teardrop green white-core laser bolts, colossal 65× imported Imperial Star Destroyer, seamless 3D Simplex starfield + Nano Banana Star Wars nebula & painted ringed gas giant, 48 high-poly cratered PBR asteroids, procedural Star Wars audio, and shootable target dummy waves.
 
 ## Controls
 
 | Input | Action |
 | :--- | :--- |
 | **Mouse** *(or Arrow Keys)* | Star Wars: Squadrons-style Pitch / Yaw (Captured Mouse, `ESC` to free) |
-| **`W` / `S`** / **`X`** | Throttle Up / Slow Down (no reverse) / Snap to 50% Turn Sweet Spot |
+| **`W` / `S`** / **`X`** | Throttle Up / Slow Down (no reverse in combat) / Snap to 50% Turn Sweet Spot |
 | **`A` / `D`** / **`Q` / `E`** | Roll Left / Right / Lateral Micro-Thrusters |
 | **`Shift`** / **`R`** | Twin-Ion Afterburner Boost / 360° Barrel Roll |
 | **`Left Click` / `Space`** | Fire Green Teardrop Laser Cannons |
 | **`F`** or **`1` / `2` / `3`** | Fire Mode: Alternating / Tri-Wing Linked / 5-Cannon Salvo |
 | **`Right Click` / `B` / `Ctrl`** | Toggle **Active Stygium Cloaking Device** |
-| **`C` / `F5`** | Toggle **1st-Person Cockpit ↔ 3rd-Person Chase** while flying |
-| **`V`** | Cycle all cameras (**Cockpit / 3rd-Person / Showcase Orbit**) |
+| **`G`** | Deploy/Retract **Landing Gear** (Precision Repulsorlift Mode) / Liftoff when Landed |
+| **`Space` / `Shift`** *(Gear Down)* | Repulsorlift Up / Controlled Descent onto Pad 01 |
+| **`E`** *(Landed / On Foot)* | Deploy **Ventral Elevator Exit Hatch** to Leave Ship / Re-Board Ship |
+| **`W/A/S/D` + `Shift` + `Space`** *(On Foot)* | Walk / Sprint / Jump around the Imperial Hangar Bay & Catwalk |
+| **`C` / `F5`** / **`V`** | Toggle **1st-Person Cockpit ↔ 3rd-Person Chase** / Cycle **Showcase Orbit** |
 | **`T`** / **`H`** / **`M`** | Reset Target Wave / Toggle Controls / Mute Audio |
 
 ## Building from Source

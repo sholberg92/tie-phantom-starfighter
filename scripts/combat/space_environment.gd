@@ -488,22 +488,36 @@ func _add_ion_engine(
 	parent.add_child(core_mi)
 	_engine_glow_mats.append(core_mat)
 
-	var plume_mat: StandardMaterial3D = StandardMaterial3D.new()
-	plume_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	plume_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	plume_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	plume_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	plume_mat.albedo_color = Color(0.22, 0.74, 1.0, 0.34)
-	plume_mat.emission_enabled = true
-	plume_mat.emission = Color(0.24, 0.80, 1.0)
-	plume_mat.emission_energy_multiplier = 2.6
+	var ion_shader: Shader = ResourceLoader.load("res://shaders/ion_thruster.gdshader") as Shader
+	var plume_mat: Material
+	if ion_shader != null:
+		var smat: ShaderMaterial = ShaderMaterial.new()
+		smat.shader = ion_shader
+		smat.set_shader_parameter("core_color", Vector3(2.2, 3.2, 4.0))
+		smat.set_shader_parameter("mid_color", Vector3(0.28, 1.35, 2.8))
+		smat.set_shader_parameter("outer_color", Vector3(0.06, 0.45, 1.35))
+		smat.set_shader_parameter("boost_color", Vector3(0.65, 1.85, 3.2))
+		smat.set_shader_parameter("throttle_drive", 1.05)
+		smat.set_shader_parameter("boost_amount", 0.25)
+		smat.set_shader_parameter("cloak_fade", 1.0)
+		smat.set_shader_parameter("time_scale", 8.5)
+		smat.set_shader_parameter("diamond_count", 3.5)
+		plume_mat = smat
+	else:
+		var fallback_mat: StandardMaterial3D = StandardMaterial3D.new()
+		fallback_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fallback_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fallback_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		fallback_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		fallback_mat.albedo_color = Color(0.22, 0.74, 1.0, 0.34)
+		plume_mat = fallback_mat
 
 	var plume_mi: MeshInstance3D = MeshInstance3D.new()
 	plume_mi.mesh = plume_mesh
 	plume_mi.material_override = plume_mat
 	plume_mi.position = local_pos + Vector3(0.0, 0.0, plume_len * 0.5)
 	plume_mi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-	plume_mi.scale = Vector3(core_radius * 1.08, plume_len, core_radius * 1.08)
+	plume_mi.scale = Vector3(core_radius * 1.15, plume_len, core_radius * 1.15)
 	plume_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	plume_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	parent.add_child(plume_mi)

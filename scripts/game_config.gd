@@ -20,13 +20,36 @@ enum TargetKind {
 	RING = 3,
 }
 
+enum PlayerMode {
+	FLIGHT = 0,
+	LANDED = 1,
+	BOARDING_EXIT = 2,
+	ON_FOOT = 3,
+	BOARDING_ENTER = 4,
+}
+
 const TIE_MODEL_PATH := "res://assets/models/star_wars_tieph_phantom.glb"
 const STAR_DESTROYER_MODEL_PATH := "res://assets/models/star_destroyer.glb"
 
 ## Verified GLB coordinates for star_wars_tieph_phantom.glb after rotating 180 deg around Y (forward = -Z)
-const COCKPIT_EYE_LOCAL := Vector3(0.0, 0.25, -0.12)
+## Positioned slightly aft inside the canopy so all 3 forward-swept wingtips & cannon booms frame the view cleanly.
+const COCKPIT_EYE_LOCAL := Vector3(0.0, 0.24, 0.04)
+const COCKPIT_BASE_FOV := 82.0
 const FRONT_GLASS_Z := -1.373
 const DASH_SCREEN_CENTER := Vector3(0.0, -0.02, -0.685)
+
+## Landing skid contact height in ship local space when landing gear is fully deployed
+const SHIP_GEAR_GROUND_OFFSET := 2.55
+const SHIP_HATCH_LOCAL_TOP := Vector3(0.0, -0.78, -0.10)
+const SHIP_HATCH_LOCAL_BOTTOM := Vector3(0.0, -2.50, -0.10)
+
+## Imperial Orbital Hangar Station placement (visible ahead-right from launch corridor)
+const STATION_POS := Vector3(340.0, 12.0, -275.0)
+const STATION_ROT_DEG := Vector3(0.0, -48.0, 0.0)
+const HANGAR_SIZE := Vector3(48.0, 26.0, 96.0)
+## Hangar deck floor Y and Pad 01 center in SpaceStation local coordinates
+const HANGAR_DECK_LOCAL_Y := -11.0
+const LANDING_PAD_LOCAL := Vector3(0.0, -11.0, -14.0)
 
 ## 5 Verified Laser Cannon Muzzle Positions in TiePhantom local space (3 tri-wing + 2 chin)
 const CANNON_MUZZLES: Array[Vector3] = [

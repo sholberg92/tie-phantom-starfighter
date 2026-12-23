@@ -3,13 +3,15 @@ extends Node3D
 
 ## High-Fidelity Tactile 3D Imperial TIE/ph Phantom Cockpit Interior.
 ## Built around verified GLB cockpit coordinates so the pilot sits at
-## GameConfig.COCKPIT_EYE_LOCAL = Vector3(0.0, 0.25, -0.12) looking out
+## GameConfig.COCKPIT_EYE_LOCAL = Vector3(0.0, 0.24, 0.04) looking out
 ## cleanly through the octagonal front glass (z = -1.373) and side canopy panes.
-## All lower dash/console geometry stays strictly at y <= 0.08.
+## All lower dash/console geometry stays strictly at y <= 0.08, and the slim
+## overhead tactical annunciator brow stays strictly at y >= 0.50.
 
 const HOLO_BASE_POS := Vector3(0.0, 0.20, -1.06)
 const YOKE_PIVOT_POS := Vector3(0.0, -0.40, -0.44)
 const THROTTLE_BASE_POS := Vector3(-0.46, -0.25, -0.40)
+const GEAR_PANEL_POS := Vector3(0.43, -0.225, -0.465)
 
 var _displays: CockpitDisplays
 
@@ -49,11 +51,15 @@ var _mat_crystal_core: StandardMaterial3D
 var _mat_holo_main: StandardMaterial3D
 var _mat_holo_lock: StandardMaterial3D
 var _mat_holo_hit: StandardMaterial3D
+var _mat_gear_led: StandardMaterial3D
+var _mat_hatch_led: StandardMaterial3D
 
 # Animated nodes
 var _yoke_pivot: Node3D
 var _yoke_recoil: Node3D
 var _throttle_lever: Node3D
+var _gear_lever_pivot: Node3D
+var _hatch_toggle_pivot: Node3D
 var _crystal_spin: Node3D
 var _crystal_ring_a: MeshInstance3D
 var _crystal_ring_b: MeshInstance3D
@@ -71,6 +77,8 @@ var _smooth_pitch: float = 0.0
 var _smooth_yaw: float = 0.0
 var _smooth_roll: float = 0.0
 var _smooth_throttle: float = 0.5
+var _smooth_gear: float = 0.0
+var _smooth_hatch: float = 0.0
 var _smooth_aim: Vector2 = Vector2.ZERO
 var _smooth_lock: float = 0.0
 var _elapsed: float = 0.0
@@ -82,9 +90,11 @@ func _ready() -> void:
 	_build_materials()
 	_build_displays()
 	_build_dash_and_consoles()
+	_build_overhead_status_brow()
 	_build_window_strut_trim()
 	_build_control_yoke()
 	_build_throttle_and_stygium_core()
+	_build_gear_and_hatch_controls()
 	_build_holographic_gunsight()
 	_build_cockpit_lights()
 	if _displays != null:
@@ -123,8 +133,12 @@ func update_cockpit(delta: float, state: Dictionary) -> void:
 	var fire_flash: float = clampf(_get_float(state, "fire_flash", 0.0), 0.0, 1.0)
 	var has_lock: bool = _get_bool(state, "has_lock", false)
 	var hit_flash: float = clampf(_get_float(state, "hit_flash", 0.0), 0.0, 1.0)
+	var gear_deployed: bool = _get_bool(state, "gear_deployed", false)
+	var gear_amount: float = clampf(_get_float(state, "gear_amount", 1.0 if gear_deployed else 0.0), 0.0, 1.0)
+	var is_landed: bool = _get_bool(state, "is_landed", false)
+	var hatch_amount: float = clampf(_get_float(state, "hatch_amount", 0.0), 0.0, 1.0)
 
-	# 1. Update live 3-screen diegetic SubViewport displays
+	# 1. Update live 4-screen diegetic SubViewport displays
 	if _displays != null:
 		_displays.update_displays(delta, state)
 
@@ -184,6 +198,52 @@ func update_cockpit(delta: float, state: Dictionary) -> void:
 		_mat_power_eng.emission_energy_multiplier = 1.78 if is_boosting else lerpf(1.05, 1.60, throttle)
 	if _mat_power_clk != null:
 		_mat_power_clk.emission_energy_multiplier = lerpf(0.90, 1.75, maxf(cloak_amount, cloak_energy * 0.65))
+
+	# 3b. Animate Physical Landing Gear Actuator Lever & Ventral Hatch Release Toggle
+	var gear_target: float = clampf(gear_amount, 0.0, 1.0)
+	_smooth_gear = lerpf(_smooth_gear, gear_target, clampf(delta * 10.0, 0.0, 1.0))
+	if _gear_lever_pivot != null:
+		# Smoothly tilts forward (-24 deg) when deployed, back (+24 deg) when retracted
+		_gear_lever_pivot.rotation_degrees.x = lerpf(24.0, -24.0, _smooth_gear)
+
+	if _mat_gear_led != null:
+		if is_landed or (gear_deployed and gear_amount >= 0.96):
+			var lock_green := Color(0.20, 1.0, 0.44)
+			_mat_gear_led.albedo_color = lock_green
+			_mat_gear_led.emission = lock_green
+			_mat_gear_led.emission_energy_multiplier = 1.72 if is_landed else 1.56
+		elif gear_amount > 0.04 and gear_amount < 0.96:
+			var trans_amber := Color(1.0, 0.64, 0.14)
+			_mat_gear_led.albedo_color = trans_amber
+			_mat_gear_led.emission = trans_amber
+			_mat_gear_led.emission_energy_multiplier = 1.38 + 0.32 * sin(_elapsed * 10.0)
+		else:
+			var dim_off := Color(0.11, 0.13, 0.16)
+			_mat_gear_led.albedo_color = dim_off
+			_mat_gear_led.emission = dim_off
+			_mat_gear_led.emission_energy_multiplier = 0.12
+
+	var hatch_target: float = maxf(hatch_amount, 0.35 if is_landed else 0.0)
+	_smooth_hatch = lerpf(_smooth_hatch, hatch_target, clampf(delta * 10.0, 0.0, 1.0))
+	if _hatch_toggle_pivot != null:
+		_hatch_toggle_pivot.rotation_degrees.x = lerpf(22.0, -28.0, _smooth_hatch)
+
+	if _mat_hatch_led != null:
+		if hatch_amount > 0.06:
+			var open_cyan := Color(0.54, 1.0, 1.0)
+			_mat_hatch_led.albedo_color = open_cyan
+			_mat_hatch_led.emission = open_cyan
+			_mat_hatch_led.emission_energy_multiplier = 1.78
+		elif is_landed:
+			var armed_cyan := Color(0.18, 0.94, 1.0)
+			_mat_hatch_led.albedo_color = armed_cyan
+			_mat_hatch_led.emission = armed_cyan
+			_mat_hatch_led.emission_energy_multiplier = 1.48 + 0.24 * sin(_elapsed * 5.5)
+		else:
+			var sealed_col := Color(0.14, 0.17, 0.22)
+			_mat_hatch_led.albedo_color = sealed_col
+			_mat_hatch_led.emission = sealed_col
+			_mat_hatch_led.emission_energy_multiplier = 0.14
 
 	# 4. Animate Spinning Stygium Crystal Cloak Core
 	var cloak_drive: float = maxf(cloak_amount, 0.25 if cloak_active else 0.0)
@@ -601,6 +661,8 @@ func _build_materials() -> void:
 	_mat_holo_main = _make_holo_mat(Color(1.0, 0.38, 0.16, 0.74))
 	_mat_holo_lock = _make_holo_mat(Color(0.26, 1.0, 0.46, 0.0))
 	_mat_holo_hit = _make_holo_mat(Color(1.0, 0.92, 0.34, 0.0))
+	_mat_gear_led = _make_emissive_mat(Color(0.11, 0.13, 0.16), 0.12)
+	_mat_hatch_led = _make_emissive_mat(Color(0.14, 0.17, 0.22), 0.14)
 
 
 func _build_displays() -> void:
@@ -619,8 +681,8 @@ func _build_dash_and_consoles() -> void:
 	# --- 1. Center MFD Deep Bezel, Recessed Frame & Armored Glare-Shield Coaming (ALL y <= 0.08) ---
 	var center_bezel := Node3D.new()
 	center_bezel.name = "CenterMFDBezel"
-	center_bezel.position = Vector3(0.0, -0.02, -0.645)
-	center_bezel.rotation_degrees = Vector3(-16.0, 0.0, 0.0)
+	center_bezel.position = CockpitDisplays.CENTER_MFD_POS
+	center_bezel.rotation_degrees = CockpitDisplays.CENTER_MFD_ROT
 	root.add_child(center_bezel)
 
 	# Deep backing housing + dark matte inner well behind the 0.34 x 0.20 screen
@@ -711,40 +773,40 @@ func _build_dash_and_consoles() -> void:
 	for side: float in [-1.0, 1.0]:
 		var mfd_frame := Node3D.new()
 		mfd_frame.name = "LeftMFDBezel" if side < 0.0 else "RightMFDBezel"
-		mfd_frame.position = Vector3(side * 0.37, -0.09, -0.56)
-		mfd_frame.rotation_degrees = Vector3(-14.0, -side * 28.0, 0.0)
+		mfd_frame.position = Vector3(side * CockpitDisplays.SIDE_MFD_POS_X, CockpitDisplays.SIDE_MFD_POS_Y, CockpitDisplays.SIDE_MFD_POS_Z)
+		mfd_frame.rotation_degrees = Vector3(CockpitDisplays.SIDE_MFD_ROT_X, -side * CockpitDisplays.SIDE_MFD_ROT_Y, 0.0)
 		root.add_child(mfd_frame)
 
-		# Screen is 0.26 x 0.17 (half-extents 0.13 x 0.085)
-		_add_box(mfd_frame, Vector3(0.304, 0.208, 0.034), Vector3(0.0, 0.0, -0.020), Vector3.ZERO, _mat_alloy_dark)
-		_add_box(mfd_frame, Vector3(0.272, 0.178, 0.008), Vector3(0.0, 0.0, -0.005), Vector3.ZERO, _mat_matte_well)
+		# Screen is 0.28 x 0.185 (half-extents 0.14 x 0.0925)
+		_add_box(mfd_frame, Vector3(0.324, 0.224, 0.034), Vector3(0.0, 0.0, -0.020), Vector3.ZERO, _mat_alloy_dark)
+		_add_box(mfd_frame, Vector3(0.292, 0.194, 0.008), Vector3(0.0, 0.0, -0.005), Vector3.ZERO, _mat_matte_well)
 
 		# Chamfered 4-sided inner bezel
-		_add_box(mfd_frame, Vector3(0.306, 0.014, 0.022), Vector3(0.0, 0.095, -0.001), Vector3.ZERO, _mat_gunmetal)
-		_add_box(mfd_frame, Vector3(0.306, 0.018, 0.024), Vector3(0.0, -0.096, 0.001), Vector3.ZERO, _mat_gunmetal)
-		_add_box(mfd_frame, Vector3(0.016, 0.186, 0.022), Vector3(-0.143, 0.0, -0.001), Vector3.ZERO, _mat_gunmetal)
-		_add_box(mfd_frame, Vector3(0.016, 0.186, 0.022), Vector3(0.143, 0.0, -0.001), Vector3.ZERO, _mat_gunmetal)
+		_add_box(mfd_frame, Vector3(0.326, 0.014, 0.022), Vector3(0.0, 0.103, -0.001), Vector3.ZERO, _mat_gunmetal)
+		_add_box(mfd_frame, Vector3(0.326, 0.018, 0.024), Vector3(0.0, -0.104, 0.001), Vector3.ZERO, _mat_gunmetal)
+		_add_box(mfd_frame, Vector3(0.016, 0.202, 0.022), Vector3(-0.153, 0.0, -0.001), Vector3.ZERO, _mat_gunmetal)
+		_add_box(mfd_frame, Vector3(0.016, 0.202, 0.022), Vector3(0.153, 0.0, -0.001), Vector3.ZERO, _mat_gunmetal)
 
 		# Deep 3-sided recessed glare-shield hood (angled slightly up in local X to clear eye ray!)
-		_add_box(mfd_frame, Vector3(0.314, 0.010, 0.044), Vector3(0.0, 0.104, 0.017), Vector3(-12.0, 0.0, 0.0), _mat_gunmetal)
-		_add_box(mfd_frame, Vector3(0.296, 0.004, 0.036), Vector3(0.0, 0.099, 0.016), Vector3(-12.0, 0.0, 0.0), _mat_matte_well)
-		_add_box(mfd_frame, Vector3(0.010, 0.194, 0.042), Vector3(-0.152, 0.002, 0.015), Vector3.ZERO, _mat_alloy_dark)
-		_add_box(mfd_frame, Vector3(0.010, 0.194, 0.042), Vector3(0.152, 0.002, 0.015), Vector3.ZERO, _mat_alloy_dark)
+		_add_box(mfd_frame, Vector3(0.334, 0.010, 0.044), Vector3(0.0, 0.112, 0.017), Vector3(-12.0, 0.0, 0.0), _mat_gunmetal)
+		_add_box(mfd_frame, Vector3(0.316, 0.004, 0.036), Vector3(0.0, 0.107, 0.016), Vector3(-12.0, 0.0, 0.0), _mat_matte_well)
+		_add_box(mfd_frame, Vector3(0.010, 0.210, 0.042), Vector3(-0.162, 0.002, 0.015), Vector3.ZERO, _mat_alloy_dark)
+		_add_box(mfd_frame, Vector3(0.010, 0.210, 0.042), Vector3(0.162, 0.002, 0.015), Vector3.ZERO, _mat_alloy_dark)
 		# Brushed steel hood trim lip & 4 corner hex-bolts
-		_add_box(mfd_frame, Vector3(0.316, 0.005, 0.007), Vector3(0.0, 0.109, 0.037), Vector3(-12.0, 0.0, 0.0), _mat_trim_steel)
-		for bx: float in [-0.142, 0.142]:
-			_add_hex_bolt(mfd_frame, 0.0038, 0.005, Vector3(bx, 0.093, 0.011), Vector3(90.0, 0.0, 0.0), _mat_trim_steel)
-			_add_hex_bolt(mfd_frame, 0.0038, 0.005, Vector3(bx, -0.096, 0.013), Vector3(90.0, 0.0, 0.0), _mat_trim_steel)
+		_add_box(mfd_frame, Vector3(0.336, 0.005, 0.007), Vector3(0.0, 0.117, 0.037), Vector3(-12.0, 0.0, 0.0), _mat_trim_steel)
+		for bx: float in [-0.152, 0.152]:
+			_add_hex_bolt(mfd_frame, 0.0038, 0.005, Vector3(bx, 0.101, 0.011), Vector3(90.0, 0.0, 0.0), _mat_trim_steel)
+			_add_hex_bolt(mfd_frame, 0.0038, 0.005, Vector3(bx, -0.104, 0.013), Vector3(90.0, 0.0, 0.0), _mat_trim_steel)
 
 		# Lower bezel recessed tray + 5 crisp backlit softkeys
-		_add_box(mfd_frame, Vector3(0.214, 0.012, 0.007), Vector3(0.0, -0.096, 0.011), Vector3.ZERO, _mat_matte_well)
+		_add_box(mfd_frame, Vector3(0.228, 0.012, 0.007), Vector3(0.0, -0.104, 0.011), Vector3.ZERO, _mat_matte_well)
 		for k in range(5):
-			var kx: float = -0.080 + float(k) * 0.040
+			var kx: float = -0.084 + float(k) * 0.042
 			var k_mat: StandardMaterial3D = _mat_pip_amber if side < 0.0 else _mat_pip_cyan
 			if k == 0 or k == 4:
 				k_mat = _mat_pip_white
-			_add_box(mfd_frame, Vector3(0.022, 0.009, 0.005), Vector3(kx, -0.096, 0.013), Vector3.ZERO, _mat_alloy_dark)
-			_add_box(mfd_frame, Vector3(0.016, 0.0055, 0.004), Vector3(kx, -0.096, 0.015), Vector3.ZERO, k_mat)
+			_add_box(mfd_frame, Vector3(0.022, 0.009, 0.005), Vector3(kx, -0.104, 0.013), Vector3.ZERO, _mat_alloy_dark)
+			_add_box(mfd_frame, Vector3(0.016, 0.0055, 0.004), Vector3(kx, -0.104, 0.015), Vector3.ZERO, k_mat)
 
 	# --- 3. Left & Right Armored Lower Side Consoles with Iconic Star Wars Switch Banks ---
 	for side: float in [-1.0, 1.0]:
@@ -760,9 +822,9 @@ func _build_dash_and_consoles() -> void:
 		_add_box(console, Vector3(0.018, 0.024, 0.63), Vector3(-side * 0.138, 0.026, 0.0), Vector3.ZERO, _mat_trim_steel)
 		_add_box(console, Vector3(0.014, 0.020, 0.61), Vector3(side * 0.128, 0.024, 0.0), Vector3.ZERO, _mat_gunmetal)
 
-		# Classic Star Wars recessed translucent rocker-switch grid
-		var z_start: float = 0.035 if side < 0.0 else -0.185
-		var rows: int = 4 if side < 0.0 else 6
+		# Classic Star Wars recessed translucent rocker-switch grid (forward bay reserved for Throttle / Gear)
+		var z_start: float = 0.035
+		var rows: int = 4
 		var tray_len: float = float(rows) * 0.056 + 0.024
 		var tray_center_z: float = z_start + float(rows - 1) * 0.028
 		_add_box(console, Vector3(0.164, 0.008, tray_len), Vector3(-0.005, 0.029, tray_center_z), Vector3.ZERO, _mat_matte_well)
@@ -841,6 +903,49 @@ func _build_dash_and_consoles() -> void:
 		_add_box(root, Vector3(0.76, 0.008, 0.022), Vector3(0.0, -0.502, rz), Vector3.ZERO, _mat_gunmetal)
 	_add_box(root, Vector3(0.04, 0.28, 0.85), Vector3(-0.68, -0.38, -0.38), Vector3.ZERO, _mat_gunmetal)
 	_add_box(root, Vector3(0.04, 0.28, 0.85), Vector3(0.68, -0.38, -0.38), Vector3.ZERO, _mat_gunmetal)
+
+
+# ==============================================================================
+# SLIM ARMORED OVERHEAD CANOPY STATUS BROW (ALL y >= 0.50)
+# ==============================================================================
+func _build_overhead_status_brow() -> void:
+	## Sleek dark brushed-durasteel armored brow housing around the 4th Overhead Tactical
+	## Annunciator Display at Vector3(0.0, 0.56, -0.78), keeping all geometry at world y >= 0.50
+	## so the octagonal front glass and forward-swept wingtips remain 100% unobstructed.
+	var brow := Node3D.new()
+	brow.name = "OverheadStatusBrow"
+	brow.position = CockpitDisplays.OVERHEAD_MFD_POS
+	brow.rotation_degrees = CockpitDisplays.OVERHEAD_MFD_ROT
+	add_child(brow)
+
+	# Screen quad is 0.46 x 0.10 (half-extents 0.23 x 0.05)
+	# Compact armored backing housing & recessed dark matte surround
+	_add_box(brow, Vector3(0.500, 0.120, 0.028), Vector3(0.0, 0.002, -0.017), Vector3.ZERO, _mat_alloy_dark)
+	_add_box(brow, Vector3(0.472, 0.106, 0.006), Vector3(0.0, 0.0, -0.004), Vector3.ZERO, _mat_matte_well)
+
+	# Slim 4-bar chamfered brushed-durasteel bezel (bottom lip stays strictly world y >= 0.503)
+	_add_box(brow, Vector3(0.506, 0.011, 0.020), Vector3(0.0, 0.056, 0.001), Vector3.ZERO, _mat_gunmetal)
+	_add_box(brow, Vector3(0.506, 0.0075, 0.018), Vector3(0.0, -0.054, 0.001), Vector3.ZERO, _mat_gunmetal)
+	_add_box(brow, Vector3(0.016, 0.114, 0.022), Vector3(-0.243, 0.001, 0.002), Vector3.ZERO, _mat_gunmetal)
+	_add_box(brow, Vector3(0.016, 0.114, 0.022), Vector3(0.243, 0.001, 0.002), Vector3.ZERO, _mat_gunmetal)
+
+	# Upper recessed glare visor lip + brushed steel center crest trim
+	_add_box(brow, Vector3(0.512, 0.007, 0.030), Vector3(0.0, 0.062, 0.012), Vector3(8.0, 0.0, 0.0), _mat_alloy_dark)
+	_add_box(brow, Vector3(0.180, 0.004, 0.006), Vector3(0.0, 0.064, 0.025), Vector3.ZERO, _mat_trim_steel)
+
+	# Side cheek hex bolts + live Gear / Hatch micro-annunciator LED strips on brow flanks
+	for side: float in [-1.0, 1.0]:
+		_add_hex_bolt(brow, 0.0034, 0.005, Vector3(side * 0.243, 0.048, 0.013), Vector3(90.0, 0.0, 0.0), _mat_trim_steel)
+		_add_hex_bolt(brow, 0.0034, 0.005, Vector3(side * 0.243, -0.046, 0.013), Vector3(90.0, 0.0, 0.0), _mat_trim_steel)
+		var cheek_led_mat: StandardMaterial3D = _mat_gear_led if side < 0.0 else _mat_hatch_led
+		_add_box(brow, Vector3(0.005, 0.042, 0.005), Vector3(side * 0.244, 0.001, 0.013), Vector3.ZERO, cheek_led_mat)
+
+	# Twin sleek upper canopy mounting brackets anchoring brow cleanly into overhead arch (world y >= 0.56)
+	for side: float in [-1.0, 1.0]:
+		var b_start := Vector3(side * 0.235, 0.605, -0.785)
+		var b_end := Vector3(side * 0.345, 0.675, -0.960)
+		_add_strut_between(self, b_start, b_end, 0.016, _mat_alloy_dark)
+		_add_box(self, Vector3(0.028, 0.014, 0.024), b_start, Vector3(24.0, 0.0, 0.0), _mat_trim_steel)
 
 
 # ==============================================================================
@@ -1159,6 +1264,88 @@ func _build_throttle_and_stygium_core() -> void:
 	inner_crystal.material_override = _mat_crystal_core
 	inner_crystal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_crystal_spin.add_child(inner_crystal)
+
+
+# ==============================================================================
+# PHYSICAL ANIMATED LANDING GEAR ACTUATOR LEVER & VENTRAL HATCH RELEASE TOGGLE
+# ==============================================================================
+func _build_gear_and_hatch_controls() -> void:
+	## Mounted cleanly on the forward lower-right starboard console (all geometry y <= 0.08).
+	var panel := Node3D.new()
+	panel.name = "GearAndHatchControls"
+	panel.position = GEAR_PANEL_POS
+	panel.rotation_degrees = Vector3(0.0, -18.0, 0.0)
+	add_child(panel)
+
+	# Machined armored base deck housing + 4 corner hex bolts
+	_add_box(panel, Vector3(0.160, 0.036, 0.184), Vector3(0.0, -0.014, 0.0), Vector3.ZERO, _mat_alloy_dark)
+	_add_box(panel, Vector3(0.148, 0.008, 0.172), Vector3(0.0, 0.005, 0.0), Vector3.ZERO, _mat_gunmetal)
+	for hx: float in [-0.066, 0.066]:
+		for hz: float in [-0.078, 0.078]:
+			_add_hex_bolt(panel, 0.0034, 0.004, Vector3(hx, 0.010, hz), Vector3.ZERO, _mat_trim_steel)
+
+	# --- 1. Physical Landing Gear Actuator Lever (Right side of module) ---
+	var gear_x: float = 0.030
+	# Recessed actuator slot + brushed steel guide rails
+	_add_box(panel, Vector3(0.022, 0.010, 0.118), Vector3(gear_x, 0.007, 0.006), Vector3.ZERO, _mat_matte_well)
+	_add_box(panel, Vector3(0.005, 0.006, 0.122), Vector3(gear_x - 0.013, 0.010, 0.006), Vector3.ZERO, _mat_trim_steel)
+	_add_box(panel, Vector3(0.005, 0.006, 0.122), Vector3(gear_x + 0.013, 0.010, 0.006), Vector3.ZERO, _mat_trim_steel)
+	# Forward (DN) & Aft (UP) detent pips alongside lever track
+	_add_box(panel, Vector3(0.010, 0.004, 0.006), Vector3(gear_x + 0.024, 0.010, -0.038), Vector3.ZERO, _mat_pip_green)
+	_add_box(panel, Vector3(0.008, 0.004, 0.005), Vector3(gear_x + 0.023, 0.010, 0.006), Vector3.ZERO, _mat_pip_amber)
+	_add_box(panel, Vector3(0.010, 0.004, 0.006), Vector3(gear_x + 0.024, 0.010, 0.048), Vector3.ZERO, _mat_pip_white)
+
+	# Dedicated Landing Gear Status LED Lamp at forward bezel (off -> amber transit -> emerald locked)
+	_add_box(panel, Vector3(0.042, 0.012, 0.024), Vector3(gear_x, 0.011, -0.068), Vector3(-14.0, 0.0, 0.0), _mat_alloy_dark)
+	_add_box(panel, Vector3(0.032, 0.006, 0.014), Vector3(gear_x, 0.016, -0.067), Vector3(-14.0, 0.0, 0.0), _mat_gear_led)
+
+	# Pivoting Landing Gear Actuator Lever
+	_gear_lever_pivot = Node3D.new()
+	_gear_lever_pivot.name = "LandingGearLeverPivot"
+	_gear_lever_pivot.position = Vector3(gear_x, 0.006, 0.006)
+	_gear_lever_pivot.rotation_degrees = Vector3(24.0, 0.0, 0.0)
+	panel.add_child(_gear_lever_pivot)
+
+	# Heavy steel actuator stalk + flanged collar + knurled T-handle with live LED bar
+	_add_cylinder(_gear_lever_pivot, 0.006, 0.0075, 0.074, Vector3(0.0, 0.036, 0.0), Vector3.ZERO, _mat_trim_steel, 12)
+	_add_cylinder(_gear_lever_pivot, 0.011, 0.011, 0.010, Vector3(0.0, 0.010, 0.0), Vector3.ZERO, _mat_alloy_dark, 12)
+	_add_box(_gear_lever_pivot, Vector3(0.056, 0.016, 0.020), Vector3(0.0, 0.075, 0.0), Vector3.ZERO, _mat_alloy_dark)
+	_add_cylinder(_gear_lever_pivot, 0.0105, 0.0105, 0.054, Vector3(0.0, 0.076, 0.0), Vector3(0.0, 0.0, 90.0), _mat_rubber_grip, 14)
+	_add_cylinder(_gear_lever_pivot, 0.0115, 0.0115, 0.006, Vector3(-0.028, 0.076, 0.0), Vector3(0.0, 0.0, 90.0), _mat_trim_steel, 12)
+	_add_cylinder(_gear_lever_pivot, 0.0115, 0.0115, 0.006, Vector3(0.028, 0.076, 0.0), Vector3(0.0, 0.0, 90.0), _mat_trim_steel, 12)
+	# Live color-coded gear status LED strip embedded in top of lever handle
+	_add_box(_gear_lever_pivot, Vector3(0.038, 0.0045, 0.007), Vector3(0.0, 0.086, 0.0), Vector3.ZERO, _mat_gear_led)
+
+	# --- 2. Illuminated Ventral Hatch Release Toggle (Inboard beside Gear Lever) ---
+	var hatch_mount := Node3D.new()
+	hatch_mount.name = "VentralHatchToggleMount"
+	hatch_mount.position = Vector3(-0.040, 0.014, -0.008)
+	hatch_mount.rotation_degrees = Vector3(-18.0, 8.0, 0.0)
+	panel.add_child(hatch_mount)
+
+	# Raised angled switch housing + recessed well
+	_add_box(hatch_mount, Vector3(0.054, 0.018, 0.112), Vector3.ZERO, Vector3.ZERO, _mat_alloy_dark)
+	_add_box(hatch_mount, Vector3(0.044, 0.006, 0.098), Vector3(0.0, 0.009, 0.0), Vector3.ZERO, _mat_matte_well)
+
+	# Illuminated Ventral Hatch Armed/Open Lamp Bar (glows pulsing electric cyan when landed!)
+	_add_box(hatch_mount, Vector3(0.036, 0.008, 0.024), Vector3(0.0, 0.012, -0.030), Vector3.ZERO, _mat_gunmetal)
+	_add_box(hatch_mount, Vector3(0.030, 0.006, 0.018), Vector3(0.0, 0.016, -0.030), Vector3.ZERO, _mat_hatch_led)
+
+	# Protective crimson safety guard cage framing the hatch toggle switch
+	_add_box(hatch_mount, Vector3(0.004, 0.022, 0.034), Vector3(-0.015, 0.020, 0.016), Vector3.ZERO, _mat_guard_crimson)
+	_add_box(hatch_mount, Vector3(0.004, 0.022, 0.034), Vector3(0.015, 0.020, 0.016), Vector3.ZERO, _mat_guard_crimson)
+	_add_box(hatch_mount, Vector3(0.034, 0.004, 0.012), Vector3(0.0, 0.030, 0.004), Vector3.ZERO, _mat_guard_crimson)
+
+	# Machined hex collar + animated Ventral Hatch Release Toggle blade
+	_add_hex_bolt(hatch_mount, 0.0085, 0.006, Vector3(0.0, 0.012, 0.018), Vector3.ZERO, _mat_trim_steel)
+	_hatch_toggle_pivot = Node3D.new()
+	_hatch_toggle_pivot.name = "VentralHatchTogglePivot"
+	_hatch_toggle_pivot.position = Vector3(0.0, 0.014, 0.018)
+	_hatch_toggle_pivot.rotation_degrees = Vector3(22.0, 0.0, 0.0)
+	hatch_mount.add_child(_hatch_toggle_pivot)
+
+	_add_cylinder(_hatch_toggle_pivot, 0.0036, 0.0044, 0.028, Vector3(0.0, 0.014, 0.0), Vector3.ZERO, _mat_trim_steel, 10)
+	_add_box(_hatch_toggle_pivot, Vector3(0.014, 0.009, 0.009), Vector3(0.0, 0.029, 0.0), Vector3.ZERO, _mat_hatch_led)
 
 
 # ==============================================================================

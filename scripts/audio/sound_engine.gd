@@ -20,6 +20,14 @@ var _sfx_explosion_small: AudioStreamWAV
 var _sfx_explosion_large: AudioStreamWAV
 var _sfx_lock_acquired: AudioStreamWAV
 var _sfx_fire_mode_switch: AudioStreamWAV
+var _sfx_shield_pass: AudioStreamWAV
+var _sfx_gear_deploy: AudioStreamWAV
+var _sfx_gear_retract: AudioStreamWAV
+var _sfx_touchdown_maglock: AudioStreamWAV
+var _sfx_takeoff_spool: AudioStreamWAV
+var _sfx_hatch_open: AudioStreamWAV
+var _sfx_hatch_close: AudioStreamWAV
+var _sfx_footstep: AudioStreamWAV
 
 var _engine_player: AudioStreamPlayer
 var _engine_stream: AudioStreamGenerator
@@ -100,21 +108,25 @@ func update_engine(
 	var boost_factor: float = 1.0 if is_boosting else 0.0
 
 	var drive: float = clampf(clamped_throttle * 0.68 + clamped_speed * 0.36 + boost_factor * 0.38, 0.0, 1.45)
-	var target_freq: float = lerpf(142.0, 345.0, clampf(drive, 0.0, 1.0)) + maxf(0.0, drive - 1.0) * 230.0
-	target_freq = lerpf(target_freq, target_freq * 0.62, clamped_cloak)
-
-	var target_bright: float = clampf(0.24 + drive * 0.52 + boost_factor * 0.28, 0.15, 1.0)
-	target_bright = lerpf(target_bright, 0.08, clamped_cloak)
-
+	var target_freq: float = 58.0
+	var target_bright: float = 0.04
 	var target_gain: float = 0.0
-	if active and not _muted:
-		var uncloaked_gain: float = lerpf(0.11, 0.32, clampf(drive * 0.8, 0.0, 1.0)) + boost_factor * 0.08
-		var cloaked_gain: float = 0.075 + clamped_throttle * 0.025
-		target_gain = lerpf(uncloaked_gain, cloaked_gain, clamped_cloak)
+
+	if active:
+		target_freq = lerpf(142.0, 345.0, clampf(drive, 0.0, 1.0)) + maxf(0.0, drive - 1.0) * 230.0
+		target_freq = lerpf(target_freq, target_freq * 0.62, clamped_cloak)
+		target_bright = clampf(0.24 + drive * 0.52 + boost_factor * 0.28, 0.15, 1.0)
+		target_bright = lerpf(target_bright, 0.08, clamped_cloak)
+		if not _muted:
+			var uncloaked_gain: float = lerpf(0.11, 0.32, clampf(drive * 0.8, 0.0, 1.0)) + boost_factor * 0.08
+			var cloaked_gain: float = 0.075 + clamped_throttle * 0.025
+			target_gain = lerpf(uncloaked_gain, cloaked_gain, clamped_cloak)
 
 	var inv_sr: float = 1.0 / ENGINE_MIX_RATE
-	var smooth_rate: float = clampf(delta * 10.0, 0.005, 0.35)
-	var per_sample_alpha: float = clampf(smooth_rate / float(maxi(frames_available, 1)) * 12.0, 0.0005, 0.06)
+	# Smooth turbine wind-down when landed / on foot; fast response in flight or when muting
+	var smooth_speed: float = 10.0 if (active or _muted) else 2.2
+	var smooth_rate: float = clampf(delta * smooth_speed, 0.002, 0.35)
+	var per_sample_alpha: float = clampf(smooth_rate / float(maxi(frames_available, 1)) * 12.0, 0.00025, 0.06)
 
 	var frames := PackedVector2Array()
 	frames.resize(frames_available)
@@ -240,6 +252,48 @@ func play_fire_mode_switch() -> void:
 	_play_sfx(_sfx_fire_mode_switch, -8.5, randf_range(0.98, 1.03))
 
 
+func play_shield_pass() -> void:
+	if _muted:
+		return
+	_play_sfx(_sfx_shield_pass, -4.5, randf_range(0.97, 1.03))
+
+
+func play_landing_gear(deploying: bool) -> void:
+	if _muted:
+		return
+	if deploying:
+		_play_sfx(_sfx_gear_deploy, -5.5, randf_range(0.98, 1.02))
+	else:
+		_play_sfx(_sfx_gear_retract, -5.5, randf_range(0.98, 1.02))
+
+
+func play_touchdown_maglock() -> void:
+	if _muted:
+		return
+	_play_sfx(_sfx_touchdown_maglock, -4.0, randf_range(0.98, 1.02))
+
+
+func play_takeoff_spool() -> void:
+	if _muted:
+		return
+	_play_sfx(_sfx_takeoff_spool, -4.5, randf_range(0.98, 1.02))
+
+
+func play_elevator_hatch(opening: bool) -> void:
+	if _muted:
+		return
+	if opening:
+		_play_sfx(_sfx_hatch_open, -5.5, randf_range(0.98, 1.02))
+	else:
+		_play_sfx(_sfx_hatch_close, -5.5, randf_range(0.98, 1.02))
+
+
+func play_footstep() -> void:
+	if _muted:
+		return
+	_play_sfx(_sfx_footstep, randf_range(-13.2, -11.4), randf_range(0.88, 1.14))
+
+
 func _setup_sfx_pool() -> void:
 	for i: int in range(SFX_POOL_SIZE):
 		var player := AudioStreamPlayer.new()
@@ -298,6 +352,14 @@ func _pregenerate_sfx() -> void:
 	_sfx_explosion_large = _gen_explosion(true)
 	_sfx_lock_acquired = _gen_lock_acquired()
 	_sfx_fire_mode_switch = _gen_fire_mode_switch()
+	_sfx_shield_pass = _gen_shield_pass()
+	_sfx_gear_deploy = _gen_landing_gear(true)
+	_sfx_gear_retract = _gen_landing_gear(false)
+	_sfx_touchdown_maglock = _gen_touchdown_maglock()
+	_sfx_takeoff_spool = _gen_takeoff_spool()
+	_sfx_hatch_open = _gen_elevator_hatch(true)
+	_sfx_hatch_close = _gen_elevator_hatch(false)
+	_sfx_footstep = _gen_footstep()
 
 
 func _gen_laser(is_salvo: bool) -> AudioStreamWAV:
@@ -631,6 +693,463 @@ func _gen_fire_mode_switch() -> AudioStreamWAV:
 
 		var tail_fade: float = clampf((duration - t) / 0.008, 0.0, 1.0)
 		samples[i] = tanh((snap + settle) * 1.4) * tail_fade * 0.78
+
+	return _build_wav(samples)
+
+
+func _gen_shield_pass() -> AudioStreamWAV:
+	# Iconic Star Wars Magcon hangar containment shield pass-through:
+	# resonant electric cyan plasma whoosh + shimmering 180Hz/540Hz harmonic hum + crackle tail
+	var duration: float = 0.78
+	var count: int = int(duration * SAMPLE_RATE)
+	var samples := PackedFloat32Array()
+	samples.resize(count)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 415926
+
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var p_180: float = 0.0
+	var p_360: float = 0.0
+	var p_540: float = 0.0
+	var p_900: float = 0.0
+	var p_sub: float = 0.0
+	var p_lfo: float = 0.0
+	var lp_whoosh: float = 0.0
+	var hp_prev: float = 0.0
+	var hp_out: float = 0.0
+	var arc_env: float = 0.0
+
+	for i: int in range(count):
+		var t: float = float(i) * inv_sr
+		var u: float = t / duration
+
+		# Pass-through dome swell peaking near u = 0.34
+		var dome: float = sin(clampf(u / 0.82, 0.0, 1.0) * PI)
+		var doppler: float = 0.94 + 0.16 * exp(-pow((u - 0.32) / 0.22, 2.0)) - 0.08 * u
+
+		p_lfo += TAU * lerpf(15.5, 6.5, u) * inv_sr
+		var lfo: float = sin(p_lfo)
+
+		var f_base: float = 180.0 * doppler * (1.0 + lfo * 0.022)
+		p_180 += TAU * f_base * inv_sr
+		p_360 += TAU * (f_base * 2.005) * inv_sr
+		p_540 += TAU * (f_base * 3.0) * inv_sr
+		p_900 += TAU * (f_base * 5.015) * inv_sr
+		p_sub += TAU * lerpf(72.0, 44.0, u) * inv_sr
+
+		var hum: float = (
+			sin(p_180 + lfo * 0.55) * 0.44
+			+ sin(p_360) * 0.18
+			+ sin(p_540 + sin(p_180) * 0.65) * (0.34 + 0.14 * lfo)
+			+ sin(p_900) * 0.14 * dome
+		) * (0.28 + 0.72 * dome)
+
+		var sub_thrum: float = sin(p_sub) * 0.34 * exp(-pow((u - 0.28) / 0.24, 2.0))
+
+		# Electric plasma whoosh
+		var white: float = rng.randf_range(-1.0, 1.0)
+		var cutoff: float = lerpf(0.06, 0.38, dome)
+		lp_whoosh = lerpf(lp_whoosh, white, cutoff)
+		var whoosh: float = lp_whoosh * 0.58 * dome
+
+		# Shimmering static crackle tail
+		hp_out = 0.84 * (hp_out + white - hp_prev)
+		hp_prev = white
+		if t > 0.14 and rng.randf() < 0.0085 * (1.0 - u * 0.7):
+			arc_env = rng.randf_range(0.32, 0.85)
+		arc_env *= 0.972
+		var crackle: float = hp_out * (arc_env * 0.52 + dome * 0.14)
+
+		var attack: float = minf(t / 0.025, 1.0)
+		var release: float = clampf((duration - t) / 0.10, 0.0, 1.0)
+		samples[i] = tanh((hum + sub_thrum + whoosh + crackle) * 1.28) * attack * release * 0.86
+
+	return _build_wav(samples)
+
+
+func _gen_landing_gear(deploying: bool) -> AudioStreamWAV:
+	# Heavy Imperial hydraulic servo whirr (rising or falling pitch) + metallic lock clunk
+	var duration: float = 0.82
+	var count: int = int(duration * SAMPLE_RATE)
+	var samples := PackedFloat32Array()
+	samples.resize(count)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 515253 if deploying else 616263
+
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var p_servo: float = 0.0
+	var p_whine: float = 0.0
+	var p_flutter: float = 0.0
+	var p_thud: float = 0.0
+	var p_ring_a: float = 0.0
+	var p_ring_b: float = 0.0
+	var p_ring_c: float = 0.0
+	var lp_hiss: float = 0.0
+	var hp_prev: float = 0.0
+	var hp_out: float = 0.0
+
+	var servo_end: float = 0.62
+
+	for i: int in range(count):
+		var t: float = float(i) * inv_sr
+		var white: float = rng.randf_range(-1.0, 1.0)
+		hp_out = 0.80 * (hp_out + white - hp_prev)
+		hp_prev = white
+
+		var mix: float = 0.0
+
+		# Phase 1: Heavy hydraulic servo actuator
+		if t < servo_end:
+			var su: float = t / servo_end
+			var f_servo: float = lerpf(330.0, 178.0, su) if deploying else lerpf(188.0, 365.0, su)
+			var flutter_hz: float = 26.0 if deploying else 33.0
+			p_flutter += TAU * flutter_hz * inv_sr
+			var flutter: float = 0.85 + 0.15 * sin(p_flutter)
+
+			p_servo += TAU * f_servo * inv_sr
+			p_whine += TAU * (f_servo * (3.12 if deploying else 3.28)) * inv_sr
+
+			var servo_env: float = minf(t / 0.04, 1.0) * clampf((servo_end - t) / 0.05, 0.0, 1.0)
+			var motor: float = (
+				sin(p_servo) * 0.42
+				+ sin(p_servo * 2.0) * 0.24
+				+ sin(p_whine + sin(p_servo) * 0.5) * 0.22
+			) * flutter
+
+			lp_hiss = lerpf(lp_hiss, white, 0.24)
+			var hydraulic_hiss: float = (lp_hiss * 0.26 + hp_out * 0.10)
+			mix += (motor + hydraulic_hiss) * servo_env * 0.78
+
+		# Phase 2: Crisp heavy metallic mechanical lock clunk
+		var lock_t0: float = 0.57
+		if t >= lock_t0:
+			var lt: float = t - lock_t0
+			var f_thud: float = 52.0 + 95.0 * exp(-lt * 44.0)
+			p_thud += TAU * f_thud * inv_sr
+			p_ring_a += TAU * 685.0 * inv_sr
+			p_ring_b += TAU * 1190.0 * inv_sr
+			p_ring_c += TAU * 1940.0 * inv_sr
+
+			var thud: float = sin(p_thud) * exp(-lt * 24.0) * 0.76
+			var clang: float = (
+				sin(p_ring_a) * 0.36 * exp(-lt * 32.0)
+				+ sin(p_ring_b) * 0.28 * exp(-lt * 46.0)
+				+ sin(p_ring_c) * 0.18 * exp(-lt * 64.0)
+			)
+			var snap: float = hp_out * exp(-lt * 115.0) * 0.58
+
+			# Secondary mechanical latch pin click 48ms later
+			var pin_click: float = 0.0
+			if lt >= 0.048:
+				var pt: float = lt - 0.048
+				pin_click = (sin(p_ring_c * 1.25) * 0.35 + hp_out * 0.40) * exp(-pt * 140.0)
+
+			mix += (thud + clang + snap + pin_click) * 0.95
+
+		var tail_fade: float = clampf((duration - t) / 0.035, 0.0, 1.0)
+		samples[i] = tanh(mix * 1.35) * tail_fade * 0.88
+
+	return _build_wav(samples)
+
+
+func _gen_touchdown_maglock() -> AudioStreamWAV:
+	# Deep skid compression thump + dual metallic magnetic deck-clamp latches + ion power-down drop
+	var duration: float = 1.05
+	var count: int = int(duration * SAMPLE_RATE)
+	var samples := PackedFloat32Array()
+	samples.resize(count)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 717273
+
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var p_skid: float = 0.0
+	var p_groan: float = 0.0
+	var p_c1_a: float = 0.0
+	var p_c1_b: float = 0.0
+	var p_c2_a: float = 0.0
+	var p_c2_b: float = 0.0
+	var p_mag: float = 0.0
+	var p_ion_a: float = 0.0
+	var p_ion_b: float = 0.0
+	var p_ion_f: float = 0.0
+	var lp_n: float = 0.0
+	var hp_prev: float = 0.0
+	var hp_out: float = 0.0
+
+	for i: int in range(count):
+		var t: float = float(i) * inv_sr
+		var white: float = rng.randf_range(-1.0, 1.0)
+		lp_n = lerpf(lp_n, white, 0.16)
+		hp_out = 0.82 * (hp_out + white - hp_prev)
+		hp_prev = white
+
+		# 1. Deep landing skid compression thump
+		var f_skid: float = 31.0 + 74.0 * exp(-t * 22.0)
+		p_skid += TAU * f_skid * inv_sr
+		p_groan += TAU * lerpf(155.0, 88.0, clampf(t / 0.26, 0.0, 1.0)) * inv_sr
+		var skid: float = (
+			sin(p_skid) * 0.82 * exp(-t * 9.5)
+			+ (sin(p_groan) * 0.25 + lp_n * 0.45) * exp(-t * 14.0)
+		) * minf(t / 0.004, 1.0)
+
+		# 2. Sharp dual metallic magnetic deck-clamp latches (t = 0.105s and t = 0.205s)
+		var clamps: float = 0.0
+		if t >= 0.105:
+			var ct1: float = t - 0.105
+			p_c1_a += TAU * 920.0 * inv_sr
+			p_c1_b += TAU * 2080.0 * inv_sr
+			clamps += (
+				sin(p_c1_a + sin(p_c1_b) * 0.7) * 0.46 * exp(-ct1 * 42.0)
+				+ hp_out * 0.55 * exp(-ct1 * 125.0)
+			)
+		if t >= 0.205:
+			var ct2: float = t - 0.205
+			p_c2_a += TAU * 1090.0 * inv_sr
+			p_c2_b += TAU * 2380.0 * inv_sr
+			p_mag += TAU * 120.0 * inv_sr
+			clamps += (
+				sin(p_c2_a + sin(p_c2_b) * 0.8) * 0.50 * exp(-ct2 * 38.0)
+				+ hp_out * 0.58 * exp(-ct2 * 130.0)
+				+ sin(p_mag) * 0.26 * exp(-ct2 * 9.0)
+			)
+
+		# 3. Brief twin-ion engine power-down drop
+		var ion_drop: float = 0.0
+		if t >= 0.14:
+			var it: float = t - 0.14
+			var iu: float = clampf(it / 0.86, 0.0, 1.0)
+			var f_ion: float = 62.0 + 188.0 * pow(1.0 - iu, 1.55)
+			p_ion_a += TAU * f_ion * inv_sr
+			p_ion_b += TAU * (f_ion * 1.024) * inv_sr
+			p_ion_f += TAU * (f_ion * 2.86) * inv_sr
+			var ion_env: float = minf(it / 0.04, 1.0) * pow(1.0 - iu, 1.25)
+			var bright: float = lerpf(0.65, 0.08, iu)
+			var va: float = sin(p_ion_a) * 0.50 + sin(p_ion_a * 2.0) * (0.28 * bright)
+			var vb: float = sin(p_ion_b) * 0.42 + sin(p_ion_f + va * 0.45) * (0.22 * bright)
+			ion_drop = (va + vb) * ion_env * 0.48
+
+		var tail_fade: float = clampf((duration - t) / 0.07, 0.0, 1.0)
+		samples[i] = tanh((skid + clamps + ion_drop) * 1.35) * tail_fade * 0.90
+
+	return _build_wav(samples)
+
+
+func _gen_takeoff_spool() -> AudioStreamWAV:
+	# Magnetic clamp release click + iconic rising twin-ion turbine startup whine
+	var duration: float = 1.00
+	var count: int = int(duration * SAMPLE_RATE)
+	var samples := PackedFloat32Array()
+	samples.resize(count)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 818283
+
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var p_click_a: float = 0.0
+	var p_click_b: float = 0.0
+	var p_ion_a: float = 0.0
+	var p_ion_b: float = 0.0
+	var p_ion_f: float = 0.0
+	var p_rep: float = 0.0
+	var lp_air: float = 0.0
+	var hp_prev: float = 0.0
+	var hp_out: float = 0.0
+
+	for i: int in range(count):
+		var t: float = float(i) * inv_sr
+		var white: float = rng.randf_range(-1.0, 1.0)
+		hp_out = 0.82 * (hp_out + white - hp_prev)
+		hp_prev = white
+
+		# 1. Magnetic clamp release snap at t = 0.0s & 0.042s
+		p_click_a += TAU * 1420.0 * inv_sr
+		p_click_b += TAU * 780.0 * inv_sr
+		var rel: float = (sin(p_click_a) * 0.44 + hp_out * 0.56) * exp(-t * 110.0)
+		if t >= 0.042:
+			var rt: float = t - 0.042
+			rel += (sin(p_click_b) * 0.48 + hp_out * 0.42) * exp(-rt * 85.0)
+
+		# 2. Rising twin-ion turbine startup whine + repulsor lift swell
+		var spool: float = 0.0
+		if t >= 0.04:
+			var st: float = t - 0.04
+			var su: float = clampf(st / (duration - 0.04), 0.0, 1.0)
+			var f_ion: float = 74.0 * pow(340.0 / 74.0, pow(su, 0.88))
+			var bright: float = lerpf(0.14, 0.88, su)
+
+			p_ion_a += TAU * f_ion * inv_sr
+			p_ion_b += TAU * (f_ion * lerpf(1.018, 1.029, su)) * inv_sr
+			p_ion_f += TAU * (f_ion * lerpf(2.75, 3.12, su)) * inv_sr
+			p_rep += TAU * lerpf(108.0, 195.0, su) * inv_sr
+
+			var va: float = (
+				sin(p_ion_a) * 0.50
+				+ sin(p_ion_a * 2.0) * (0.30 * bright + 0.08)
+				+ sin(p_ion_a * 3.0) * (0.20 * bright)
+			)
+			var vb: float = (
+				sin(p_ion_b) * 0.46
+				+ sin(p_ion_b * 2.0) * (0.26 * bright + 0.06)
+			)
+			var formant: float = sin(p_ion_f + va * 0.52) * (0.16 + 0.24 * bright)
+			var repulsor: float = sin(p_rep) * 0.26 * sin(su * PI)
+
+			lp_air = lerpf(lp_air, white, lerpf(0.08, 0.30, su))
+			var exhaust: float = lp_air * (0.10 + 0.22 * su)
+
+			var swell: float = minf(st / 0.14, 1.0) * clampf((duration - t) / 0.12, 0.0, 1.0)
+			spool = (va * 0.55 + vb * 0.35 + formant + repulsor + exhaust) * swell * 0.78
+
+		samples[i] = tanh((rel + spool) * 1.32) * 0.88
+
+	return _build_wav(samples)
+
+
+func _gen_elevator_hatch(opening: bool) -> AudioStreamWAV:
+	# Crisp pneumatic air-hiss depressurization + smooth resonant hydraulic elevator lift hum
+	var duration: float = 0.95
+	var count: int = int(duration * SAMPLE_RATE)
+	var samples := PackedFloat32Array()
+	samples.resize(count)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 919293 if opening else 949596
+
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var p_lift: float = 0.0
+	var p_harm: float = 0.0
+	var p_latch: float = 0.0
+	var p_thump: float = 0.0
+	var lp_hiss: float = 0.0
+	var hp_prev: float = 0.0
+	var hp_out: float = 0.0
+
+	for i: int in range(count):
+		var t: float = float(i) * inv_sr
+		var white: float = rng.randf_range(-1.0, 1.0)
+		hp_out = 0.86 * (hp_out + white - hp_prev)
+		hp_prev = white
+
+		var mix: float = 0.0
+
+		if opening:
+			# Initial seal pop + pneumatic depressurization air-hiss (0.0s -> 0.36s)
+			p_latch += TAU * 1680.0 * inv_sr
+			p_thump += TAU * (65.0 + 115.0 * exp(-t * 36.0)) * inv_sr
+			var pop: float = (sin(p_thump) * 0.42 * exp(-t * 28.0) + sin(p_latch) * 0.28 * exp(-t * 95.0))
+			if t < 0.38:
+				var hu: float = t / 0.38
+				lp_hiss = lerpf(lp_hiss, white, lerpf(0.62, 0.16, hu))
+				var hiss_env: float = minf(t / 0.014, 1.0) * exp(-t * 7.8)
+				mix += (hp_out * 0.48 + lp_hiss * 0.38) * hiss_env
+			mix += pop
+
+			# Smooth resonant hydraulic elevator descent hum (0.14s -> 0.90s)
+			if t >= 0.14 and t < 0.90:
+				var lt: float = t - 0.14
+				var lu: float = lt / 0.76
+				var f_lift: float = lerpf(178.0, 122.0, lu)
+				p_lift += TAU * f_lift * inv_sr
+				p_harm += TAU * (f_lift * 2.505) * inv_sr
+				var l_env: float = minf(lt / 0.07, 1.0) * clampf((0.90 - t) / 0.08, 0.0, 1.0)
+				var hum: float = (
+					sin(p_lift) * 0.46
+					+ sin(p_lift * 2.0) * 0.22
+					+ sin(p_harm) * 0.15
+				)
+				mix += hum * l_env * 0.68
+
+			# Soft bottom stop settle thud at t = 0.83s
+			if t >= 0.83:
+				var bt: float = t - 0.83
+				mix += sin(bt * TAU * 86.0) * exp(-bt * 34.0) * 0.44
+		else:
+			# Smooth resonant hydraulic elevator ascent hum (0.0s -> 0.68s)
+			if t < 0.68:
+				var lu: float = t / 0.68
+				var f_lift: float = lerpf(124.0, 184.0, lu)
+				p_lift += TAU * f_lift * inv_sr
+				p_harm += TAU * (f_lift * 2.505) * inv_sr
+				var l_env: float = minf(t / 0.06, 1.0) * clampf((0.68 - t) / 0.06, 0.0, 1.0)
+				var hum: float = (
+					sin(p_lift) * 0.46
+					+ sin(p_lift * 2.0) * 0.22
+					+ sin(p_harm) * 0.15
+				)
+				mix += hum * l_env * 0.68
+
+			# Metallic hatch seal clunk + cabin pressurization hiss (0.62s -> 0.94s)
+			if t >= 0.62:
+				var ct: float = t - 0.62
+				p_thump += TAU * (62.0 + 95.0 * exp(-ct * 40.0)) * inv_sr
+				p_latch += TAU * 1340.0 * inv_sr
+				var clunk: float = (
+					sin(p_thump) * 0.56 * exp(-ct * 26.0)
+					+ sin(p_latch) * 0.34 * exp(-ct * 62.0)
+					+ hp_out * 0.42 * exp(-ct * 110.0)
+				)
+				var hiss_env: float = minf(maxf(0.0, ct - 0.03) / 0.02, 1.0) * exp(-maxf(0.0, ct - 0.03) * 10.5)
+				lp_hiss = lerpf(lp_hiss, white, 0.35)
+				mix += clunk + (hp_out * 0.40 + lp_hiss * 0.30) * hiss_env
+
+		var tail_fade: float = clampf((duration - t) / 0.03, 0.0, 1.0)
+		samples[i] = tanh(mix * 1.28) * tail_fade * 0.84
+
+	return _build_wav(samples)
+
+
+func _gen_footstep() -> AudioStreamWAV:
+	# Realistic Imperial boot clack on hollow metal hangar deck plating
+	var duration: float = 0.13
+	var count: int = int(duration * SAMPLE_RATE)
+	var samples := PackedFloat32Array()
+	samples.resize(count)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 271828
+
+	var inv_sr: float = 1.0 / float(SAMPLE_RATE)
+	var p_deck_lo: float = 0.0
+	var p_deck_mid: float = 0.0
+	var p_deck_hi: float = 0.0
+	var p_clack: float = 0.0
+	var lp: float = 0.0
+	var hp_prev: float = 0.0
+	var hp_out: float = 0.0
+
+	for i: int in range(count):
+		var t: float = float(i) * inv_sr
+		var white: float = rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, white, 0.30)
+		hp_out = 0.78 * (hp_out + white - hp_prev)
+		hp_prev = white
+
+		# Hollow metal plate modal resonance
+		p_deck_lo += TAU * 158.0 * inv_sr
+		p_deck_mid += TAU * 388.0 * inv_sr
+		p_deck_hi += TAU * 695.0 * inv_sr
+		p_clack += TAU * 1340.0 * inv_sr
+
+		# Heel impact at t = 0.0s
+		var heel_metal: float = (
+			sin(p_deck_lo) * 0.52 * exp(-t * 38.0)
+			+ sin(p_deck_mid) * 0.28 * exp(-t * 58.0)
+			+ sin(p_deck_hi) * 0.16 * exp(-t * 82.0)
+			+ sin(p_clack) * 0.18 * exp(-t * 145.0)
+		)
+		var heel_tap: float = (hp_out * 0.52 + lp * 0.36) * exp(-t * 120.0)
+
+		# Subtle forefoot sole settle 22ms later
+		var toe: float = 0.0
+		if t >= 0.022:
+			var tt: float = t - 0.022
+			toe = (sin(p_deck_lo * 1.08) * 0.30 * exp(-tt * 55.0) + lp * 0.32 * exp(-tt * 95.0))
+
+		var env: float = minf(t / 0.0012, 1.0) * clampf((duration - t) / 0.015, 0.0, 1.0)
+		samples[i] = tanh((heel_metal + heel_tap + toe) * 1.45) * env * 0.85
 
 	return _build_wav(samples)
 

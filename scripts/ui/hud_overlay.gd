@@ -180,7 +180,7 @@ func _build_launch_splash() -> void:
 	var controls_label := Label.new()
 	controls_label.text = (
 		"MOUSE: Steer   •   W / S: Throttle   •   A / D: Roll   •   SHIFT: Ion Boost\n"
-		+ "LMB / SPACE: Fire Lasers   •   F: Fire Mode   •   B / RMB: Stygium Cloak   •   C: Camera"
+		+ "LMB / SPACE: Lasers   •   F: Fire Mode   •   B / RMB: Cloak   •   G: Gear   •   E: Board / Exit   •   C: Camera"
 	)
 	controls_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	controls_label.add_theme_font_size_override("font_size", 13)
@@ -247,6 +247,29 @@ func _on_hud_draw() -> void:
 		return
 
 	var font: Font = ThemeDB.fallback_font
+	var player_mode: int = int(_snapshot.get("player_mode", GameConfig.PlayerMode.FLIGHT))
+	var camera_mode: int = int(_snapshot.get("camera_mode", GameConfig.CameraMode.COCKPIT))
+	var gear_deployed: bool = bool(_snapshot.get("gear_deployed", false))
+	var is_landed: bool = bool(_snapshot.get("is_landed", false)) or (player_mode == GameConfig.PlayerMode.LANDED)
+	var in_approach: bool = bool(_snapshot.get("in_approach", false))
+	var in_hangar: bool = bool(_snapshot.get("in_hangar", false))
+	var altitude_above_deck: float = float(_snapshot.get("altitude_above_deck", 0.0))
+	var can_board_ship: bool = bool(_snapshot.get("can_board_ship", false))
+	var mouse_captured: bool = bool(_snapshot.get("mouse_captured", true))
+
+	# ON-FOOT / BOARDING ELEVATOR TRANSITION MODES:
+	# Hide all flight reticles, target brackets, and corner flight panels.
+	if (
+		player_mode == GameConfig.PlayerMode.ON_FOOT
+		or player_mode == GameConfig.PlayerMode.BOARDING_EXIT
+		or player_mode == GameConfig.PlayerMode.BOARDING_ENTER
+	):
+		if _banner_timer > 0.0 and not _banner_title.is_empty():
+			_draw_banner(c, vp, font)
+		_draw_on_foot_hud(c, vp, font, player_mode, can_board_ship, mouse_captured)
+		return
+
+	var is_cockpit: bool = (camera_mode == GameConfig.CameraMode.COCKPIT)
 	var cloak_amount: float = clampf(float(_snapshot.get("cloak_amount", 0.0)), 0.0, 1.0)
 	var ambush_window: float = maxf(0.0, float(_snapshot.get("ambush_window", 0.0)))
 
@@ -256,11 +279,13 @@ func _on_hud_draw() -> void:
 	elif ambush_window > 0.05:
 		_draw_ambush_badge(c, vp, font, ambush_window)
 
-	# 2. Dynamic target brackets, off-screen chevrons & locked lead-aim pip
+	# 2. Dynamic target brackets, off-screen chevrons, locked lead-aim pip & Orbital Station marker
 	_draw_targets_and_lock(c, vp, font, cloak_amount)
+	if not in_hangar:
+		_draw_station_waypoint(c, vp, font, in_approach)
 
-	# 3. Subtle center virtual-joystick aim reticle
-	_draw_aim_reticle(c, vp, cloak_amount)
+	# 3. Holographic canopy boresight cross & Squadrons virtual-stick ring (hidden when landed)
+	_draw_aim_reticle(c, vp, cloak_amount, is_landed, mouse_captured)
 
 	# 4. Crisp hit-marker X flashes
 	if _hit_timer > 0.0:
@@ -270,11 +295,18 @@ func _on_hud_draw() -> void:
 	if _banner_timer > 0.0 and not _banner_title.is_empty():
 		_draw_banner(c, vp, font)
 
-	# 6. Compact corner telemetry panels
-	_draw_top_left_telemetry(c, font)
+	# 6. Contextual landing & hangar approach prompts
+	_draw_landing_prompts(c, vp, font, is_landed, in_approach, gear_deployed)
+
+	# 7. Collapsible [H] Controls legend (always accessible, starts collapsed)
 	_draw_top_right_controls(c, vp, font)
-	_draw_bottom_left_flight(c, vp, font)
-	_draw_bottom_right_stealth(c, vp, font)
+
+	# 8. 2D floating corner telemetry panels ONLY in 3rd Person / Orbit modes.
+	# In COCKPIT mode all telemetry is rendered diegetically on 3D cockpit MFDs & canopy strip!
+	if not is_cockpit:
+		_draw_top_left_telemetry(c, font)
+		_draw_bottom_left_flight(c, vp, font, gear_deployed, is_landed, altitude_above_deck)
+		_draw_bottom_right_stealth(c, vp, font)
 
 
 func _draw_cloak_shimmer(c: Control, vp: Vector2, font: Font, cloak_amount: float) -> void:
@@ -361,52 +393,60 @@ func _draw_ambush_badge(c: Control, vp: Vector2, font: Font, ambush_window: floa
 	)
 
 
-func _draw_aim_reticle(c: Control, vp: Vector2, cloak_amount: float) -> void:
+func _draw_aim_reticle(
+	c: Control,
+	vp: Vector2,
+	cloak_amount: float,
+	is_landed: bool,
+	mouse_captured: bool
+) -> void:
 	var center: Vector2 = vp * 0.5
-	var locked_var: Variant = _snapshot.get("locked_target", {})
-	var has_lock: bool = locked_var is Dictionary and not (locked_var as Dictionary).is_empty()
 
-	var bore_col: Color = COL_IMPERIAL_WHITE
-	if cloak_amount > 0.35:
-		bore_col = Color(0.45, 0.95, 1.0, 0.86)
-	elif has_lock:
-		bore_col = Color(0.55, 1.0, 0.72, 0.90)
+	if not is_landed:
+		var locked_var: Variant = _snapshot.get("locked_target", {})
+		var has_lock: bool = locked_var is Dictionary and not (locked_var as Dictionary).is_empty()
 
-	# Small crisp Imperial fixed boresight cross at exact screen center (where lasers converge!)
-	var gap: float = 7.0
-	var arm: float = 9.0
-	c.draw_line(center + Vector2(-gap - arm, 0.0), center + Vector2(-gap, 0.0), bore_col, 1.6)
-	c.draw_line(center + Vector2(gap, 0.0), center + Vector2(gap + arm, 0.0), bore_col, 1.6)
-	c.draw_line(center + Vector2(0.0, -gap - arm), center + Vector2(0.0, -gap), bore_col, 1.6)
-	c.draw_line(center + Vector2(0.0, gap), center + Vector2(0.0, gap + arm), bore_col, 1.6)
-	c.draw_circle(center, 1.8, bore_col)
+		var bore_col: Color = COL_IMPERIAL_WHITE
+		if cloak_amount > 0.35:
+			bore_col = Color(0.45, 0.95, 1.0, 0.86)
+		elif has_lock:
+			bore_col = Color(0.55, 1.0, 0.72, 0.90)
 
-	# Star Wars: Squadrons-style tight bounded virtual flight-stick ring around center
-	var stick_radius: float = 64.0
-	var ring_col := Color(bore_col.r, bore_col.g, bore_col.b, 0.22)
-	c.draw_arc(center, stick_radius, 0.0, TAU, 48, ring_col, 1.1, true)
+		# Small crisp Imperial fixed boresight cross at exact screen center (where lasers converge!)
+		var gap: float = 7.0
+		var arm: float = 9.0
+		c.draw_line(center + Vector2(-gap - arm, 0.0), center + Vector2(-gap, 0.0), bore_col, 1.6)
+		c.draw_line(center + Vector2(gap, 0.0), center + Vector2(gap + arm, 0.0), bore_col, 1.6)
+		c.draw_line(center + Vector2(0.0, -gap - arm), center + Vector2(0.0, -gap), bore_col, 1.6)
+		c.draw_line(center + Vector2(0.0, gap), center + Vector2(0.0, gap + arm), bore_col, 1.6)
+		c.draw_circle(center, 1.8, bore_col)
 
-	var aim_ndc_var: Variant = _snapshot.get("aim_ndc", Vector2.ZERO)
-	var aim_ndc: Vector2 = aim_ndc_var if aim_ndc_var is Vector2 else Vector2.ZERO
-	var aim_mag: float = aim_ndc.length()
+		# Star Wars: Squadrons-style tight bounded virtual flight-stick ring around center
+		var stick_radius: float = 64.0
+		var ring_col := Color(bore_col.r, bore_col.g, bore_col.b, 0.22)
+		c.draw_arc(center, stick_radius, 0.0, TAU, 48, ring_col, 1.1, true)
 
-	if aim_mag > 0.02:
-		var cursor_pos: Vector2 = center + aim_ndc.limit_length(1.0) * stick_radius
-		var tether_alpha: float = clampf(aim_mag * 0.55, 0.12, 0.42)
-		var tether_col := Color(bore_col.r, bore_col.g, bore_col.b, tether_alpha)
+		var aim_ndc_var: Variant = _snapshot.get("aim_ndc", Vector2.ZERO)
+		var aim_ndc: Vector2 = aim_ndc_var if aim_ndc_var is Vector2 else Vector2.ZERO
+		var aim_mag: float = aim_ndc.length()
 
-		var dir: Vector2 = (cursor_pos - center).normalized()
-		var line_start: Vector2 = center + dir * (gap + 3.0)
-		var line_end: Vector2 = cursor_pos - dir * 5.0
-		if line_start.distance_to(line_end) > 3.0:
-			c.draw_line(line_start, line_end, tether_col, 1.2)
+		if aim_mag > 0.02:
+			var cursor_pos: Vector2 = center + aim_ndc.limit_length(1.0) * stick_radius
+			var tether_alpha: float = clampf(aim_mag * 0.55, 0.12, 0.42)
+			var tether_col := Color(bore_col.r, bore_col.g, bore_col.b, tether_alpha)
 
-		var dot_col := Color(bore_col.r, bore_col.g, bore_col.b, clampf(0.45 + aim_mag * 0.50, 0.45, 0.92))
-		c.draw_arc(cursor_pos, 4.5, 0.0, TAU, 16, dot_col, 1.4, true)
-		c.draw_circle(cursor_pos, 1.8, dot_col)
+			var dir: Vector2 = (cursor_pos - center).normalized()
+			var line_start: Vector2 = center + dir * (gap + 3.0)
+			var line_end: Vector2 = cursor_pos - dir * 5.0
+			if line_start.distance_to(line_end) > 3.0:
+				c.draw_line(line_start, line_end, tether_col, 1.2)
+
+			var dot_col := Color(bore_col.r, bore_col.g, bore_col.b, clampf(0.45 + aim_mag * 0.50, 0.45, 0.92))
+			c.draw_arc(cursor_pos, 4.5, 0.0, TAU, 16, dot_col, 1.4, true)
+			c.draw_circle(cursor_pos, 1.8, dot_col)
 
 	# If mouse was freed with ESC, show a clean subtle click-to-resume prompt
-	if not bool(_snapshot.get("mouse_captured", true)):
+	if not mouse_captured:
 		var font: Font = ThemeDB.fallback_font
 		if font != null:
 			var msg := "CURSOR FREE  —  CLICK VIEWPORT TO RESUME FLIGHT"
@@ -415,6 +455,249 @@ func _draw_aim_reticle(c: Control, vp: Vector2, cloak_amount: float) -> void:
 			c.draw_rect(pill, Color(0.02, 0.05, 0.09, 0.85), true)
 			c.draw_rect(pill, COL_CLOAK_CYAN, false, 1.2)
 			_draw_text_shadow(c, font, Vector2(pill.position.x + 14.0, pill.position.y + 18.0), msg, 13, COL_IMPERIAL_WHITE)
+
+
+func _draw_station_waypoint(c: Control, vp: Vector2, font: Font, in_approach: bool) -> void:
+	var station_dist: float = maxf(0.0, float(_snapshot.get("station_distance", 0.0)))
+	if station_dist <= 0.5:
+		return
+
+	var station_in_front: bool = bool(_snapshot.get("station_in_front", false))
+	var sp_var: Variant = _snapshot.get("station_screen_pos", Vector2(-9999.0, -9999.0))
+	var screen_pos: Vector2 = sp_var if sp_var is Vector2 else Vector2(-9999.0, -9999.0)
+
+	var center: Vector2 = vp * 0.5
+	var margin: float = 34.0
+	var on_screen: bool = (
+		station_in_front
+		and screen_pos.x >= margin
+		and screen_pos.x <= vp.x - margin
+		and screen_pos.y >= margin
+		and screen_pos.y <= vp.y - margin
+	)
+
+	var pulse: float = 0.78 + 0.22 * sin(_time * 4.2)
+	var col: Color = COL_CLOAK_CYAN
+	if in_approach:
+		col = COL_CLOAK_CYAN.lerp(Color(0.42, 1.0, 0.84, 1.0), 0.35 + 0.25 * sin(_time * 6.0))
+
+	if on_screen:
+		var outer_r: float = 11.5 + sin(_time * 4.0) * 1.1
+		var inner_r: float = 5.0
+		var stroke_col := Color(col.r, col.g, col.b, 0.92 * pulse)
+		var fill_col := Color(col.r, col.g, col.b, 0.22 * pulse)
+
+		_draw_diamond(c, screen_pos, outer_r, fill_col, true)
+		_draw_diamond(c, screen_pos, outer_r, stroke_col, false, 1.6)
+		_draw_diamond(c, screen_pos, inner_r, Color(0.75, 0.98, 1.0, 0.90), false, 1.2)
+		c.draw_circle(screen_pos, 1.8, Color(0.85, 1.0, 1.0, 0.95))
+
+		# Subtle Imperial side ticks
+		c.draw_line(screen_pos + Vector2(-outer_r - 7.0, 0.0), screen_pos + Vector2(-outer_r - 2.0, 0.0), stroke_col, 1.3)
+		c.draw_line(screen_pos + Vector2(outer_r + 2.0, 0.0), screen_pos + Vector2(outer_r + 7.0, 0.0), stroke_col, 1.3)
+
+		var title_text: String = "ORBITAL STATION / HANGAR BAY"
+		var title_w: float = font.get_string_size(title_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		_draw_text_shadow(
+			c,
+			font,
+			Vector2(screen_pos.x - title_w * 0.5, screen_pos.y - outer_r - 7.0),
+			title_text,
+			10,
+			Color(col.r, col.g, col.b, 0.92)
+		)
+
+		var dist_text: String = "%dm" % int(roundf(station_dist))
+		var dist_w: float = font.get_string_size(dist_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		_draw_text_shadow(
+			c,
+			font,
+			Vector2(screen_pos.x - dist_w * 0.5, screen_pos.y + outer_r + 14.0),
+			dist_text,
+			11,
+			COL_IMPERIAL_WHITE
+		)
+	else:
+		var dir: Vector2 = screen_pos - center
+		if not station_in_front:
+			dir = -dir
+		if dir.length_squared() < 0.001:
+			dir = Vector2(0.0, -1.0)
+		else:
+			dir = dir.normalized()
+
+		var rx: float = vp.x * 0.44
+		var ry: float = vp.y * 0.41
+		var edge_pos := Vector2(center.x + dir.x * rx, center.y + dir.y * ry)
+		var stroke_col := Color(col.r, col.g, col.b, 0.88 * pulse)
+
+		_draw_diamond(c, edge_pos, 7.5, Color(col.r, col.g, col.b, 0.25), true)
+		_draw_diamond(c, edge_pos, 7.5, stroke_col, false, 1.5)
+		c.draw_line(edge_pos + dir * 7.5, edge_pos + dir * 13.5, stroke_col, 1.6)
+
+		var edge_label: String = "HANGAR %dm" % int(roundf(station_dist))
+		var lw: float = font.get_string_size(edge_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		var label_pos: Vector2 = edge_pos - dir * 20.0 - Vector2(lw * 0.5, -3.5)
+		_draw_text_shadow(c, font, label_pos, edge_label, 10, stroke_col)
+
+
+func _draw_landing_prompts(
+	c: Control,
+	vp: Vector2,
+	font: Font,
+	is_landed: bool,
+	in_approach: bool,
+	gear_deployed: bool
+) -> void:
+	var prompt_text: String = ""
+	var accent: Color = COL_CLOAK_CYAN
+	var bg_col := Color(0.015, 0.045, 0.08, 0.80)
+
+	if is_landed:
+		prompt_text = "[E] EXIT VIA ELEVATOR HATCH   •   [G / SPACE] TAKE OFF"
+		accent = COL_CLOAK_CYAN
+	elif in_approach and not gear_deployed:
+		prompt_text = "HANGAR APPROACH — PRESS [G] TO DEPLOY LANDING GEAR"
+		accent = COL_MASKED_AMBER
+		bg_col = Color(0.09, 0.06, 0.015, 0.78)
+	else:
+		return
+
+	var pulse: float = 0.76 + 0.24 * sin(_time * 4.8)
+	var font_size: int = 13
+	var text_w: float = font.get_string_size(prompt_text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var pill_w: float = text_w + 42.0
+	var pill_h: float = 30.0
+	var x: float = (vp.x - pill_w) * 0.5
+	var y: float = vp.y - 68.0
+	var rect := Rect2(x, y, pill_w, pill_h)
+
+	c.draw_rect(rect, bg_col, true)
+	c.draw_rect(rect, Color(accent.r, accent.g, accent.b, 0.68 * pulse), false, 1.3)
+
+	# Crisp Imperial corner ticks
+	var tick: float = 7.0
+	var bright := Color(accent.r, accent.g, accent.b, 0.96 * pulse)
+	var p: Vector2 = rect.position
+	var e: Vector2 = rect.end
+	c.draw_line(p, p + Vector2(tick, 0.0), bright, 1.8)
+	c.draw_line(p, p + Vector2(0.0, tick), bright, 1.8)
+	c.draw_line(Vector2(e.x, p.y), Vector2(e.x - tick, p.y), bright, 1.8)
+	c.draw_line(Vector2(e.x, p.y), Vector2(e.x, p.y + tick), bright, 1.8)
+	c.draw_line(Vector2(p.x, e.y), Vector2(p.x + tick, e.y), bright, 1.8)
+	c.draw_line(Vector2(p.x, e.y), Vector2(p.x, e.y - tick), bright, 1.8)
+	c.draw_line(e, e + Vector2(-tick, 0.0), bright, 1.8)
+	c.draw_line(e, e + Vector2(0.0, -tick), bright, 1.8)
+
+	_draw_text_shadow(
+		c,
+		font,
+		Vector2(x + 21.0, y + pill_h * 0.5 + font.get_ascent(font_size) * 0.36),
+		prompt_text,
+		font_size,
+		Color(0.92, 0.98, 1.0, 0.98) if is_landed else Color(1.0, 0.88, 0.45, 0.98)
+	)
+
+
+func _draw_on_foot_hud(
+	c: Control,
+	vp: Vector2,
+	font: Font,
+	player_mode: int,
+	can_board_ship: bool,
+	mouse_captured: bool
+) -> void:
+	var center: Vector2 = vp * 0.5
+	var is_boarding: bool = (
+		player_mode == GameConfig.PlayerMode.BOARDING_EXIT
+		or player_mode == GameConfig.PlayerMode.BOARDING_ENTER
+	)
+
+	# 1. Tiny subtle center dot (3px) when walking on foot
+	if not is_boarding:
+		c.draw_arc(center, 3.6, 0.0, TAU, 16, Color(0.0, 0.0, 0.0, 0.52), 1.4, true)
+		c.draw_circle(center, 3.0, Color(0.92, 0.97, 1.0, 0.86))
+
+	# 2. Contextual boarding transition status or elevator interaction prompt
+	if is_boarding:
+		var pulse: float = 0.72 + 0.28 * sin(_time * 6.5)
+		var status_text: String = "VENTRAL ELEVATOR HATCH ACTIVE..."
+		var tw: float = font.get_string_size(status_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		var pill_w: float = tw + 44.0
+		var pill_h: float = 28.0
+		var rect := Rect2(center.x - pill_w * 0.5, center.y + 46.0, pill_w, pill_h)
+
+		c.draw_rect(rect, Color(0.015, 0.05, 0.09, 0.80), true)
+		c.draw_rect(rect, Color(COL_CLOAK_CYAN.r, COL_CLOAK_CYAN.g, COL_CLOAK_CYAN.b, 0.72 * pulse), false, 1.3)
+		_draw_diamond(c, Vector2(rect.position.x + 14.0, rect.position.y + pill_h * 0.5), 4.0, Color(COL_CLOAK_CYAN.r, COL_CLOAK_CYAN.g, COL_CLOAK_CYAN.b, pulse), true)
+		_draw_text_shadow(
+			c,
+			font,
+			Vector2(rect.position.x + 26.0, rect.position.y + pill_h * 0.5 + font.get_ascent(13) * 0.36),
+			status_text,
+			13,
+			Color(0.82, 0.97, 1.0, 0.96)
+		)
+	elif can_board_ship:
+		var pulse: float = 0.78 + 0.22 * sin(_time * 5.2)
+		var board_text: String = "[E] BOARD TIE/ph PHANTOM — ELEVATOR HATCH"
+		var tw: float = font.get_string_size(board_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+		var pill_w: float = tw + 46.0
+		var pill_h: float = 34.0
+		var rect := Rect2(center.x - pill_w * 0.5, center.y + 44.0, pill_w, pill_h)
+
+		# Subtle outer Imperial glow + dark translucent body
+		c.draw_rect(rect.grow(2.0), Color(0.18, 0.86, 1.0, 0.14 * pulse), false, 3.0)
+		c.draw_rect(rect, Color(0.015, 0.06, 0.10, 0.86), true)
+		c.draw_rect(rect, Color(COL_CLOAK_CYAN.r, COL_CLOAK_CYAN.g, COL_CLOAK_CYAN.b, 0.85 * pulse), false, 1.5)
+
+		var tick: float = 8.0
+		var bright := Color(0.45, 0.98, 1.0, pulse)
+		var p: Vector2 = rect.position
+		var e: Vector2 = rect.end
+		c.draw_line(p, p + Vector2(tick, 0.0), bright, 2.0)
+		c.draw_line(p, p + Vector2(0.0, tick), bright, 2.0)
+		c.draw_line(Vector2(e.x, p.y), Vector2(e.x - tick, p.y), bright, 2.0)
+		c.draw_line(Vector2(e.x, p.y), Vector2(e.x, p.y + tick), bright, 2.0)
+		c.draw_line(Vector2(p.x, e.y), Vector2(p.x + tick, e.y), bright, 2.0)
+		c.draw_line(Vector2(p.x, e.y), Vector2(p.x, e.y - tick), bright, 2.0)
+		c.draw_line(e, e + Vector2(-tick, 0.0), bright, 2.0)
+		c.draw_line(e, e + Vector2(0.0, -tick), bright, 2.0)
+
+		_draw_text_shadow(
+			c,
+			font,
+			Vector2(rect.position.x + 23.0, rect.position.y + pill_h * 0.5 + font.get_ascent(14) * 0.36),
+			board_text,
+			14,
+			Color(0.88, 0.99, 1.0, 1.0)
+		)
+
+	# 3. Free-cursor prompt if mouse is unlocked
+	if not mouse_captured:
+		var msg := "CURSOR FREE  —  CLICK VIEWPORT TO RESUME PILOT CONTROLS"
+		var mw: float = font.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		var pill := Rect2(center.x - (mw + 28.0) * 0.5, center.y + 94.0, mw + 28.0, 26.0)
+		c.draw_rect(pill, Color(0.02, 0.05, 0.09, 0.85), true)
+		c.draw_rect(pill, COL_CLOAK_CYAN, false, 1.2)
+		_draw_text_shadow(c, font, Vector2(pill.position.x + 14.0, pill.position.y + 18.0), msg, 13, COL_IMPERIAL_WHITE)
+
+	# 4. Minimal bottom-center on-foot hint strip
+	var hint_text: String = "[WASD] Walk  •  [SHIFT] Sprint  •  [SPACE] Jump  •  [E] Board Ship  •  [ESC] Free Cursor"
+	var hw: float = font.get_string_size(hint_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+	var bar_w: float = hw + 32.0
+	var bar_h: float = 26.0
+	var bar_rect := Rect2((vp.x - bar_w) * 0.5, vp.y - bar_h - 18.0, bar_w, bar_h)
+	c.draw_rect(bar_rect, Color(0.015, 0.035, 0.06, 0.70), true)
+	c.draw_rect(bar_rect, Color(0.26, 0.64, 0.88, 0.34), false, 1.0)
+	_draw_text_shadow(
+		c,
+		font,
+		Vector2(bar_rect.position.x + 16.0, bar_rect.position.y + bar_h * 0.5 + font.get_ascent(12) * 0.36),
+		hint_text,
+		12,
+		Color(0.80, 0.90, 0.97, 0.90)
+	)
 
 
 func _draw_targets_and_lock(c: Control, vp: Vector2, font: Font, cloak_amount: float) -> void:
@@ -757,8 +1040,8 @@ func _draw_top_left_telemetry(c: Control, font: Font) -> void:
 
 
 func _draw_top_right_controls(c: Control, vp: Vector2, font: Font) -> void:
-	var show_help: bool = bool(_snapshot.get("show_help", true))
-	var panel_w: float = 252.0 if show_help else 148.0
+	var show_help: bool = bool(_snapshot.get("show_help", false))
+	var panel_w: float = 304.0 if show_help else 148.0
 	var rows: Array[Array] = [
 		["MOUSE", "Squadrons Pitch / Yaw"],
 		["W / S", "Speed Up / Slow Down"],
@@ -768,6 +1051,9 @@ func _draw_top_right_controls(c: Control, vp: Vector2, font: Font) -> void:
 		["LMB / SPACE", "Fire Green Lasers"],
 		["F", "Cycle Fire Mode"],
 		["B / RMB", "Stygium Cloak"],
+		["G", "Landing Gear / Liftoff"],
+		["SPACE / SHIFT", "Repulsor Up / Down (Gear)"],
+		["E", "Exit / Board Elevator Hatch"],
 		["C / F5", "1st / 3rd Person"],
 		["V", "Cycle Orbit Cam"],
 		["ESC", "Free / Capture Mouse"],
@@ -793,11 +1079,18 @@ func _draw_top_right_controls(c: Control, vp: Vector2, font: Font) -> void:
 	var y: float = rect.position.y + 41.0
 	for row: Array in rows:
 		_draw_text_shadow(c, font, Vector2(rect.position.x + 12.0, y), str(row[0]), 11, COL_AMBUSH_GOLD)
-		_draw_text_shadow(c, font, Vector2(rect.position.x + 106.0, y), str(row[1]), 11, COL_IMPERIAL_WHITE)
+		_draw_text_shadow(c, font, Vector2(rect.position.x + 118.0, y), str(row[1]), 11, COL_IMPERIAL_WHITE)
 		y += 17.0
 
 
-func _draw_bottom_left_flight(c: Control, vp: Vector2, font: Font) -> void:
+func _draw_bottom_left_flight(
+	c: Control,
+	vp: Vector2,
+	font: Font,
+	gear_deployed: bool,
+	is_landed: bool,
+	altitude_above_deck: float
+) -> void:
 	var speed: float = float(_snapshot.get("speed", 0.0))
 	var throttle: float = clampf(float(_snapshot.get("throttle", 0.0)), 0.0, 1.0)
 	var is_boosting: bool = bool(_snapshot.get("is_boosting", false))
@@ -811,10 +1104,15 @@ func _draw_bottom_left_flight(c: Control, vp: Vector2, font: Font) -> void:
 	if fire_mode >= 0 and fire_mode < GameConfig.FIRE_MODE_NAMES.size():
 		fire_name = GameConfig.FIRE_MODE_NAMES[fire_mode]
 
-	var panel_w: float = 286.0
-	var panel_h: float = 138.0
+	var panel_w: float = 296.0
+	var panel_h: float = 166.0 if gear_deployed else 138.0
 	var rect := Rect2(20.0, vp.y - panel_h - 20.0, panel_w, panel_h)
-	_draw_imperial_panel(c, rect, COL_CLOAK_CYAN if is_boosting else COL_PANEL_BORDER)
+	var border_col: Color = COL_PANEL_BORDER
+	if is_boosting:
+		border_col = COL_CLOAK_CYAN
+	elif gear_deployed:
+		border_col = COL_MASKED_AMBER
+	_draw_imperial_panel(c, rect, border_col)
 
 	var x: float = rect.position.x + 14.0
 	var y: float = rect.position.y + 26.0
@@ -841,6 +1139,21 @@ func _draw_bottom_left_flight(c: Control, vp: Vector2, font: Font) -> void:
 	c.draw_line(Vector2(sweet_x, y + 9.0), Vector2(sweet_x, y + 22.0), Color(1.0, 1.0, 1.0, 0.78), 1.5)
 	_draw_meter_row(c, font, x, y + 40.0, bar_x, bar_w, "ION BOOST", boost_energy, COL_CLOAK_CYAN)
 	_draw_meter_row(c, font, x, y + 60.0, bar_x, bar_w, "LASER CAP", weapon_energy, COL_LASER_GREEN)
+
+	# Gear Down / Landing Mode badge & ALT readout (3rd person / orbit)
+	if gear_deployed:
+		var gear_rect := Rect2(x, rect.end.y - 56.0, panel_w - 28.0, 20.0)
+		var gear_accent: Color = COL_CLOAK_CYAN if is_landed else COL_MASKED_AMBER
+		var gear_bg := Color(0.03, 0.12, 0.16, 0.82) if is_landed else Color(0.16, 0.11, 0.02, 0.82)
+		c.draw_rect(gear_rect, gear_bg, true)
+		c.draw_rect(gear_rect, Color(gear_accent.r, gear_accent.g, gear_accent.b, 0.70), false, 1.0)
+		var gear_label: String = "GEAR DOWN / LANDED" if is_landed else "GEAR DOWN / LANDING MODE"
+		_draw_text_shadow(c, font, Vector2(gear_rect.position.x + 8.0, gear_rect.position.y + 14.0), gear_label, 10, gear_accent)
+
+		var alt_val: float = maxf(0.0, altitude_above_deck)
+		var alt_text: String = "ALT %.1fm" % alt_val
+		var alt_w: float = font.get_string_size(alt_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		_draw_text_shadow(c, font, Vector2(gear_rect.end.x - 8.0 - alt_w, gear_rect.position.y + 14.0), alt_text, 10, COL_IMPERIAL_WHITE)
 
 	# Fire mode badge
 	var badge_rect := Rect2(x, rect.end.y - 30.0, panel_w - 28.0, 20.0)
